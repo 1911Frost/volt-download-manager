@@ -21,6 +21,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+svg {
+  shape-rendering: geometricPrecision;
+}
+
 .flux-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--sb-thumb) transparent;

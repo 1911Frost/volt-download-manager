@@ -166,6 +166,9 @@ export default function App() {
     "engine" | "speed" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
   const draggedIdRef = useRef<string | null>(null);
+  const dragStartYRef = useRef<number>(0);
+  const isRowDraggingRef = useRef<boolean>(false);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState("1.3.0");
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
@@ -808,11 +811,46 @@ export default function App() {
     invoke("start_queue_mode").catch(console.error);
   };
 
-  const handleDropOnItem = (fromIdFromTransfer: string, targetId: string) => {
-    const fromId = fromIdFromTransfer || draggedIdRef.current;
-    draggedIdRef.current = null;
-    if (!fromId || fromId === targetId || !isTauri()) return;
-    invoke("reorder_downloads", { fromId, toId: targetId }).catch(console.error);
+  // Pointer-based drag-and-drop reordering (100% reliable in Tauri WebView2!)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggedIdRef.current) return;
+      if (!isRowDraggingRef.current && Math.abs(e.clientY - dragStartYRef.current) > 6) {
+        isRowDraggingRef.current = true;
+        document.body.style.cursor = "grabbing";
+      }
+    };
+    const onUp = () => {
+      if (draggedIdRef.current && isRowDraggingRef.current && dragOverId && draggedIdRef.current !== dragOverId) {
+        const fromId = draggedIdRef.current;
+        const toId = dragOverId;
+        if (isTauri()) {
+          invoke("reorder_downloads", { fromId, toId }).catch(console.error);
+        }
+      }
+      draggedIdRef.current = null;
+      isRowDraggingRef.current = false;
+      setDragOverId(null);
+      document.body.style.cursor = "";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [dragOverId]);
+
+  const handlePointerDragStart = (id: string, clientY: number) => {
+    draggedIdRef.current = id;
+    dragStartYRef.current = clientY;
+    isRowDraggingRef.current = false;
+  };
+
+  const handlePointerDragEnter = (id: string) => {
+    if (draggedIdRef.current && isRowDraggingRef.current && draggedIdRef.current !== id) {
+      setDragOverId(id);
+    }
   };
 
   const handleCaptureConfirm = async (opts: CaptureConfirmOptions, startQueued: boolean) => {
@@ -874,19 +912,19 @@ export default function App() {
   const getCategoryIcon = (cat: DownloadCategory) => {
     switch (cat) {
       case "programs":
-        return <PhCpu size={17} weight="duotone" className="text-sky-500" />;
+        return <PhCpu size={16} weight="duotone" className="text-sky-500 shrink-0" />;
       case "archives":
-        return <PhFileZip size={17} weight="duotone" className="text-amber-500" />;
+        return <PhFileZip size={16} weight="duotone" className="text-amber-500 shrink-0" />;
       case "videos":
-        return <PhFilmStrip size={17} weight="duotone" className="text-purple-500" />;
+        return <PhFilmStrip size={16} weight="duotone" className="text-purple-500 shrink-0" />;
       case "music":
-        return <PhMusicNotes size={17} weight="duotone" className="text-pink-500" />;
+        return <PhMusicNotes size={16} weight="duotone" className="text-pink-500 shrink-0" />;
       case "images":
-        return <PhImage size={17} weight="duotone" className="text-cyan-500" />;
+        return <PhImage size={16} weight="duotone" className="text-cyan-500 shrink-0" />;
       case "documents":
-        return <PhFileText size={17} weight="duotone" className="text-emerald-500" />;
+        return <PhFileText size={16} weight="duotone" className="text-emerald-500 shrink-0" />;
       default:
-        return <PhFileDashed size={17} weight="duotone" className="text-slate-400" />;
+        return <PhFileDashed size={16} weight="duotone" className="text-slate-400 shrink-0" />;
     }
   };
 
@@ -1208,7 +1246,7 @@ export default function App() {
               {[
                 {
                   id: "resume",
-                  label: t.resumeAll,
+                  label: isPt ? "Baixar Todos" : "Download All",
                   onClick: handleResumeAll,
                   icon: <Play size={14} />,
                   active: false,
@@ -1216,9 +1254,9 @@ export default function App() {
                 },
                 {
                   id: "queue",
-                  label: isPt ? "Modo Fila (1 por vez)" : "Queue Mode (1 at a time)",
+                  label: isPt ? "Baixar como Fila" : "Download as Queue",
                   onClick: handleStartQueueMode,
-                  icon: <PhQueue size={15} weight="duotone" />,
+                  icon: <PhQueue size={16} weight="duotone" />,
                   active: settings.max_concurrent_downloads === 1,
                   disabled: false,
                 },
@@ -1375,10 +1413,9 @@ export default function App() {
                         onRedownload={handleRedownload}
                         onOpenFolder={handleOpenFolder}
                         onTogglePause={handleTogglePause}
-                        onDragStartItem={(id) => {
-                          draggedIdRef.current = id;
-                        }}
-                        onDropOnItem={handleDropOnItem}
+                        isDragTarget={dragOverId === item.id}
+                        onPointerDragStart={handlePointerDragStart}
+                        onPointerDragEnter={handlePointerDragEnter}
                       />
                     </div>
                   );
@@ -1685,15 +1722,15 @@ export default function App() {
         className="h-7 shrink-0 px-3 border-t flex items-center justify-between text-[11px] leading-none select-none relative"
       >
         <div className="flex items-center gap-3.5">
-          <span className="inline-flex items-center gap-1 leading-none">
+          <span className="inline-flex items-baseline gap-1 leading-none">
             <span>{isPt ? "Ativos:" : "Active:"}</span>
-            <strong style={{ color: theme.textPrimary }} className="font-mono font-semibold">
+            <strong style={{ color: theme.textPrimary }} className="font-semibold tabular-nums">
               {counts.active}
             </strong>
           </span>
-          <span className="inline-flex items-center gap-1 leading-none">
+          <span className="inline-flex items-baseline gap-1 leading-none">
             <span>{isPt ? "Concluídos:" : "Completed:"}</span>
-            <strong style={{ color: theme.textPrimary }} className="font-mono font-semibold">
+            <strong style={{ color: theme.textPrimary }} className="font-semibold tabular-nums">
               {counts.completed}
             </strong>
           </span>
@@ -2277,8 +2314,8 @@ export default function App() {
                         />
                         <button
                           onClick={handlePickDownloadFolder}
-                          style={{ backgroundColor: theme.accent }}
-                          className="px-3 py-1.5 rounded-md text-white text-xs font-medium shrink-0"
+                          style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                          className="px-3 py-1.5 rounded-md text-xs font-semibold shrink-0"
                         >
                           {t.browseFolder}
                         </button>

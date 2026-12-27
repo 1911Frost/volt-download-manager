@@ -26,8 +26,9 @@ export interface DownloadRowProps {
   onRedownload: (id: string) => void;
   onOpenFolder: (path: string) => void;
   onTogglePause: (item: DownloadItem) => void;
-  onDragStartItem?: (id: string) => void;
-  onDropOnItem?: (fromId: string, targetId: string) => void;
+  isDragTarget?: boolean;
+  onPointerDragStart?: (id: string, clientY: number) => void;
+  onPointerDragEnter?: (id: string) => void;
 }
 
 export const DownloadRow = React.memo(function DownloadRow({
@@ -42,8 +43,9 @@ export const DownloadRow = React.memo(function DownloadRow({
   onRedownload,
   onOpenFolder,
   onTogglePause,
-  onDragStartItem,
-  onDropOnItem,
+  isDragTarget,
+  onPointerDragStart,
+  onPointerDragEnter,
 }: DownloadRowProps) {
   const isMissing = Boolean(item.file_missing && item.status === "completed");
   const pct =
@@ -67,21 +69,10 @@ export const DownloadRow = React.memo(function DownloadRow({
 
   return (
     <div
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", item.id);
-        e.dataTransfer.effectAllowed = "move";
-        onDragStartItem?.(item.id);
+      onMouseDown={(e) => {
+        if (e.button === 0) onPointerDragStart?.(item.id, e.clientY);
       }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        const fromId = e.dataTransfer.getData("text/plain");
-        onDropOnItem?.(fromId, item.id);
-      }}
+      onMouseEnter={() => onPointerDragEnter?.(item.id)}
       onClick={(e) => onClick(e, item)}
       onDoubleClick={() => onDoubleClick(item)}
       onContextMenu={(e) => {
@@ -90,7 +81,8 @@ export const DownloadRow = React.memo(function DownloadRow({
       }}
       style={{
         backgroundColor: isSelected ? theme.cardSelected : theme.cardBg,
-        borderColor: isSelected ? theme.accent : theme.border,
+        borderColor: isDragTarget ? theme.accent : isSelected ? theme.accent : theme.border,
+        boxShadow: isDragTarget ? `0 -2px 0 0 ${theme.accent}` : undefined,
       }}
       className={`p-3 rounded-lg border cursor-pointer flex items-center gap-3 ${
         isMissing ? "opacity-75" : ""
