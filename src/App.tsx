@@ -137,7 +137,15 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export default function App() {
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    try {
+      const cachedTheme = localStorage.getItem("voltdm_theme") as ThemeId | null;
+      if (cachedTheme) {
+        return { ...DEFAULT_SETTINGS, theme: resolveTheme(cachedTheme).id };
+      }
+    } catch {}
+    return DEFAULT_SETTINGS;
+  });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -216,6 +224,11 @@ export default function App() {
     invoke<AppSettings>("get_settings")
       .then((s) => {
         const resolved = resolveTheme(s.theme);
+        try {
+          localStorage.setItem("voltdm_theme", resolved.id);
+          localStorage.setItem("voltdm_bg", resolved.windowBg);
+          document.documentElement.style.backgroundColor = resolved.windowBg;
+        } catch {}
         setSettings({ ...s, theme: resolved.id, hotkeys: { ...DEFAULT_HOTKEYS, ...(s.hotkeys ?? {}) } });
         if (resolved.isDark) {
           setLastDarkTheme(resolved.id as DarkThemeId);
@@ -223,8 +236,14 @@ export default function App() {
           setLastLightTheme(resolved.id as LightThemeId);
         }
         setNewConnections(s.default_connections);
+        requestAnimationFrame(() => {
+          invoke("show_main_window_if_ready").catch(() => {});
+        });
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.error(err);
+        invoke("show_main_window_if_ready").catch(() => {});
+      });
 
     invoke<DownloadItem[]>("get_downloads")
       .then((list) => {
@@ -337,6 +356,14 @@ export default function App() {
   const updateSettings = async (patch: Partial<AppSettings>) => {
     const updated = { ...settings, ...patch };
     setSettings(updated);
+    if (patch.theme) {
+      const resolved = resolveTheme(updated.theme);
+      try {
+        localStorage.setItem("voltdm_theme", resolved.id);
+        localStorage.setItem("voltdm_bg", resolved.windowBg);
+        document.documentElement.style.backgroundColor = resolved.windowBg;
+      } catch {}
+    }
     if (isTauri()) {
       await invoke("save_settings", { settings: updated }).catch(console.error);
     }
@@ -3026,8 +3053,8 @@ export default function App() {
                           setSelectedIds([dp.info.existing_id]); setLastClickedId(dp.info.existing_id);
                         }
                       }}
-                      style={{ backgroundColor: theme.accent }}
-                      className="w-full py-2 px-3 rounded-md text-white font-medium text-left flex items-center justify-between"
+                      style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                      className="w-full py-2 px-3 rounded-md font-semibold text-left flex items-center justify-between"
                     >
                       <span>{t.resumeExisting}</span>
                       <Play size={14} />
@@ -3150,8 +3177,8 @@ export default function App() {
               </button>
               <button
                 onClick={() => executeCloseChoice("tray")}
-                style={{ backgroundColor: theme.accent }}
-                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
+                style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                className="px-3.5 py-1.5 rounded-md text-xs font-semibold"
               >
                 {t.minimizeToTray}
               </button>

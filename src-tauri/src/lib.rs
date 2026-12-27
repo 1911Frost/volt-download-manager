@@ -47,6 +47,7 @@ pub struct AppState {
     pub manager: Arc<DownloadManager>,
     pub last_ext_ping: Arc<AtomicU64>,
     pub tray_autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    pub start_minimized: bool,
 }
 
 impl AppState {
@@ -135,6 +136,17 @@ fn refresh_extension_status(app: AppHandle, state: State<'_, AppState>) -> bool 
     let connected = state.is_ext_connected();
     let _ = app.emit("extension-status", connected);
     connected
+}
+
+#[tauri::command]
+fn show_main_window_if_ready(app: AppHandle, state: State<'_, AppState>) {
+    if state.start_minimized {
+        return;
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 #[tauri::command]
@@ -579,14 +591,21 @@ pub fn run() {
             manager,
             last_ext_ping: last_ping,
             tray_autostart_item: Mutex::new(None),
+            start_minimized,
         })
         .setup(move |app| {
-            // Show window normally unless launched with --minimized (Windows startup)
+            // Window stays hidden until React mounts & applies saved theme (zero white flash!),
+            // with a safety fallback in case frontend doesn't invoke show_main_window_if_ready.
             if !start_minimized {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.set_focus();
-                }
+                let fallback_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                    if let Some(win) = fallback_app.get_webview_window("main") {
+                        if !win.is_visible().unwrap_or(true) {
+                            let _ = win.show();
+                        }
+                    }
+                });
             }
 
             #[cfg(target_os = "windows")]
@@ -685,6 +704,7 @@ pub fn run() {
             pick_download_folder,
             get_extension_status,
             refresh_extension_status,
+            show_main_window_if_ready,
             hide_to_tray,
             quit_app,
             check_duplicate,

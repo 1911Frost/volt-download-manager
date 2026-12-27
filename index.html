@@ -1,11 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color: #111318;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VoltDM</title>
+    <script>
+      try {
+        var bg = localStorage.getItem("voltdm_bg");
+        if (bg) document.documentElement.style.backgroundColor = bg;
+      } catch (e) {}
+    </script>
   </head>
-  <body class="overflow-hidden select-none">
+  <body class="overflow-hidden select-none" style="background-color: inherit;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
