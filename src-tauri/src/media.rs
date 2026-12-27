@@ -246,6 +246,12 @@ pub fn start_media_download(
             .arg("--no-simulate")
             .arg("--no-playlist")
             .arg("--no-warnings")
+            .arg("-N")
+            .arg("8")
+            .arg("--http-chunk-size")
+            .arg("10M")
+            .arg("--progress-template")
+            .arg("download:VOLTDM_PROG:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s")
             .arg("--print")
             .arg("after_move:VOLTDM_FINAL:%(filepath)s")
             .arg("-o")
@@ -352,6 +358,46 @@ pub fn start_media_download(
                     // Never let an audio-only .m4a overwrite a video download's destination
                     if is_audio || !candidate.to_lowercase().ends_with(".m4a") {
                         final_dest = Some(candidate);
+                    }
+                } else if let Some(rest) = line.strip_prefix("VOLTDM_PROG:") {
+                    let parts: Vec<&str> = rest.trim().split('|').collect();
+                    if parts.len() >= 4 {
+                        let dl = parts[0].parse::<f64>().unwrap_or(0.0) as u64;
+                        let tot = parts[1]
+                            .parse::<f64>()
+                            .ok()
+                            .or_else(|| parts[2].parse::<f64>().ok())
+                            .unwrap_or(0.0) as u64;
+                        let spd = parts[3].parse::<f64>().unwrap_or(0.0) as u64;
+
+                        let mut list = manager.downloads.write();
+                        if let Some(it) = list.iter_mut().find(|d| d.id == item_id) {
+                            if tot > 0 {
+                                it.total_size = tot;
+                            }
+                            it.downloaded = if it.total_size > 0 {
+                                dl.min(it.total_size)
+                            } else {
+                                dl
+                            };
+                            it.speed = spd;
+                            it.speed_history.push(spd);
+                            if it.speed_history.len() > 40 {
+                                it.speed_history.remove(0);
+                            }
+                            let delta = DownloadProgressDelta {
+                                id: it.id.clone(),
+                                downloaded: it.downloaded,
+                                total_size: it.total_size,
+                                speed: it.speed,
+                                connections: 8,
+                                status: it.status.clone(),
+                                segments: vec![],
+                                speed_history: it.speed_history.clone(),
+                            };
+                            drop(list);
+                            let _ = app.emit("downloads-progress", vec![delta]);
+                        }
                     }
                 } else if line.starts_with("[download]") && line.contains('%') {
                     if let Some(pct) = parse_yt_dlp_percent(&line) {
