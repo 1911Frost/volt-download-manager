@@ -399,6 +399,21 @@ fn open_file(path: String) -> bool {
     true
 }
 
+#[tauri::command]
+fn open_external_url(url: String) {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+}
+
 fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
     let bridge_token = Arc::new(load_or_create_bridge_token());
     tauri::async_runtime::spawn(async move {
@@ -680,7 +695,8 @@ pub fn run() {
             open_in_explorer,
             open_directory,
             open_this_pc,
-            open_file
+            open_file,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running VoltDM");

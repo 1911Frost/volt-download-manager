@@ -27,7 +27,7 @@ export interface DownloadRowProps {
   onOpenFolder: (path: string) => void;
   onTogglePause: (item: DownloadItem) => void;
   onDragStartItem?: (id: string) => void;
-  onDropOnItem?: (targetId: string) => void;
+  onDropOnItem?: (fromId: string, targetId: string) => void;
 }
 
 export const DownloadRow = React.memo(function DownloadRow({
@@ -68,15 +68,26 @@ export const DownloadRow = React.memo(function DownloadRow({
   return (
     <div
       draggable
-      onDragStart={() => onDragStartItem?.(item.id)}
-      onDragOver={(e) => e.preventDefault()}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/plain", item.id);
+        e.dataTransfer.effectAllowed = "move";
+        onDragStartItem?.(item.id);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
       onDrop={(e) => {
         e.preventDefault();
-        onDropOnItem?.(item.id);
+        const fromId = e.dataTransfer.getData("text/plain");
+        onDropOnItem?.(fromId, item.id);
       }}
       onClick={(e) => onClick(e, item)}
       onDoubleClick={() => onDoubleClick(item)}
-      onContextMenu={(e) => onContextMenu(e, item)}
+      onContextMenu={(e) => {
+        e.stopPropagation();
+        onContextMenu(e, item);
+      }}
       style={{
         backgroundColor: isSelected ? theme.cardSelected : theme.cardBg,
         borderColor: isSelected ? theme.accent : theme.border,

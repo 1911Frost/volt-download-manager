@@ -24,6 +24,7 @@ export interface ThemePalette {
   accentHover: string;
   accentSoft: string;
   accentText: string;
+  accentFg?: string;
   btnSecondaryBg: string;
   btnSecondaryHover: string;
   splitterBg: string;
@@ -246,10 +247,22 @@ export const THEMES: Record<ThemeId, ThemePalette> = {
   ...LIGHT_THEMES,
 };
 
+function computeAccentFg(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#ffffff";
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return lum > 0.36 ? "#0b1120" : "#ffffff";
+}
+
 export function resolveTheme(id: string | undefined): ThemePalette {
-  if (!id) return THEMES.win11_light;
-  if (id === "light") return THEMES.win11_light;
-  if (id === "win11dark") return THEMES.win11_dark;
-  if (id === "neutralgray") return THEMES.neutral_gray;
-  return THEMES[id as ThemeId] ?? THEMES.win11_light;
+  let base: ThemePalette;
+  if (!id || id === "light") base = THEMES.win11_light;
+  else if (id === "win11dark") base = THEMES.win11_dark;
+  else if (id === "neutralgray") base = THEMES.neutral_gray;
+  else base = THEMES[id as ThemeId] ?? THEMES.win11_light;
+  return { ...base, accentFg: computeAccentFg(base.accent) };
 }

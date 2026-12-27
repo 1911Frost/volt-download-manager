@@ -189,8 +189,8 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 flex flex-col gap-3.5 text-xs">
-          {/* 2. Single-line URL Bar + Copy button */}
+        <div className="p-4 flex flex-col gap-2.5 text-xs">
+          {/* 2. Single-line URL Bar + Icon-only Copy button */}
           <div>
             <label style={{ color: theme.textMuted }} className="block text-[11px] font-medium mb-1">
               {isPt ? "Endereço" : "URL"}
@@ -205,20 +205,20 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
                   borderColor: theme.border,
                   color: theme.textSecondary,
                 }}
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border font-mono text-[11px] outline-none truncate"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-md border font-mono text-[11px] outline-none truncate"
               />
               <button
                 onClick={handleCopyUrl}
-                title={isPt ? "Copiar endereço" : "Copy URL"}
+                title={copiedUrl ? (isPt ? "Copiado!" : "Copied!") : isPt ? "Copiar endereço" : "Copy URL"}
+                aria-label={isPt ? "Copiar endereço" : "Copy URL"}
                 style={{
                   backgroundColor: theme.btnSecondaryBg,
                   borderColor: theme.border,
                   color: copiedUrl ? "#10b981" : theme.textPrimary,
                 }}
-                className="px-2.5 py-1.5 rounded-md border flex items-center gap-1 text-[11px] font-medium shrink-0 hover:opacity-90"
+                className="w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 hover:opacity-90"
               >
-                {copiedUrl ? <Check size={13} weight="bold" /> : <Copy size={13} />}
-                <span>{copiedUrl ? (isPt ? "Copiado" : "Copied") : (isPt ? "Copiar" : "Copy")}</span>
+                {copiedUrl ? <Check size={15} weight="bold" /> : <Copy size={15} />}
               </button>
             </div>
           </div>
@@ -238,7 +238,7 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
                   borderColor: theme.border,
                   color: theme.textPrimary,
                 }}
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border font-mono text-[11px] outline-none"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-md border font-mono text-[11px] outline-none"
               />
               <button
                 onClick={handleBrowse}
@@ -247,35 +247,37 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
                   borderColor: theme.border,
                   color: theme.textPrimary,
                 }}
-                className="px-2.5 py-1.5 rounded-md border flex items-center gap-1.5 text-[11px] font-medium shrink-0 hover:opacity-90"
+                className="h-8 px-2.5 rounded-md border inline-flex items-center gap-1.5 text-[11.5px] font-medium shrink-0 leading-none hover:opacity-90"
               >
-                <FolderOpen size={14} weight="duotone" />
+                <FolderOpen size={15} weight="duotone" className="shrink-0" />
                 <span>{isPt ? "Escolher..." : "Browse..."}</span>
               </button>
             </div>
           </div>
 
-          {/* 4. Remember Category Folder & Open When Done */}
-          <div className="flex flex-col gap-2 pt-0.5">
-            <label className="flex items-center gap-2 cursor-pointer text-[11.5px]">
+          {/* 4. Side-by-side Checkboxes */}
+          <div className="flex items-center justify-between gap-4 pt-1 flex-wrap">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[11.5px] leading-none">
               <input
                 type="checkbox"
                 checked={rememberFolder}
                 onChange={(e) => setRememberFolder(e.target.checked)}
+                className="m-0"
               />
               <span>
                 {isPt
-                  ? `Lembrar esta pasta para a categoria "${categoryLabels[category]}"`
-                  : `Remember this folder for "${categoryLabels[category]}"`}
+                  ? `Lembrar pasta (${categoryLabels[category]})`
+                  : `Remember folder (${categoryLabels[category]})`}
               </span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer text-[11.5px]">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[11.5px] leading-none">
               <input
                 type="checkbox"
                 checked={openWhenDone}
                 onChange={(e) => setOpenWhenDone(e.target.checked)}
+                className="m-0"
               />
-              <span>{isPt ? "Abrir arquivo ao terminar" : "Open file when finished"}</span>
+              <span>{isPt ? "Abrir ao terminar" : "Open when finished"}</span>
             </label>
           </div>
         </div>
@@ -292,9 +294,9 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
               borderColor: theme.border,
               color: theme.textPrimary,
             }}
-            className="px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 hover:opacity-90"
+            className="h-8 px-3 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 leading-none hover:opacity-90"
           >
-            <Clock size={14} weight="duotone" />
+            <Clock size={15} weight="duotone" className="shrink-0" />
             <span>{isPt ? "Adicionar à fila" : "Add to Queue"}</span>
           </button>
 
@@ -306,16 +308,16 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
                 borderColor: theme.border,
                 color: theme.textSecondary,
               }}
-              className="px-3 py-1.5 rounded-md border text-xs font-medium hover:opacity-90"
+              className="h-8 px-3 rounded-md border text-xs font-medium inline-flex items-center justify-center leading-none hover:opacity-90"
             >
               {isPt ? "Ignorar" : "Ignore"}
             </button>
             <button
               onClick={() => onDownloadNow(opts)}
-              style={{ backgroundColor: theme.accent }}
-              className="px-3.5 py-1.5 rounded-md text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:opacity-95"
+              style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+              className="h-8 px-3.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 leading-none shadow-sm hover:opacity-95"
             >
-              <Lightning size={14} weight="fill" />
+              <Lightning size={15} weight="fill" className="shrink-0" />
               <span>
                 {queue.length > 1
                   ? `${isPt ? "Baixar com Volt" : "Download with Volt"} (${queue.length})`

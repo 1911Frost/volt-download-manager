@@ -186,9 +186,12 @@ export default function App() {
     connections: number;
   } | null>(null);
 
-  // Resizable bottom inspector (neutral 5px splitter)
+  // Resizable bottom inspector (neutral 5px splitter, 60fps direct DOM drag)
   const [inspectorHeight, setInspectorHeight] = useState(250);
+  const [isDraggingSplitter, setIsDraggingSplitter] = useState(false);
   const isDraggingRef = useRef(false);
+  const dragHeightRef = useRef(250);
+  const inspectorRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
 
@@ -290,23 +293,32 @@ export default function App() {
     };
   }, []);
 
-  // Splitter mouse handlers
+  // Splitter mouse handlers (60fps direct DOM resize — zero React re-renders while dragging!)
   useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       if (!isDraggingRef.current || !workspaceRef.current) return;
       const rect = workspaceRef.current.getBoundingClientRect();
       const rawHeight = rect.bottom - e.clientY;
       const maxH = rect.height * 0.75;
-      if (rawHeight < 36) {
-        setInspectorHeight(0);
-      } else {
-        setInspectorHeight(Math.min(Math.max(rawHeight, 120), maxH));
+      const nextH = rawHeight < 36 ? 0 : Math.min(Math.max(rawHeight, 100), maxH);
+      dragHeightRef.current = nextH;
+      if (inspectorRef.current) {
+        inspectorRef.current.style.height = `${nextH}px`;
+        inspectorRef.current.style.opacity = nextH > 0 ? "1" : "0";
       }
     };
     const onMouseUp = () => {
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
+        setIsDraggingSplitter(false);
         document.body.style.cursor = "";
+        const finalH = dragHeightRef.current;
+        if (finalH <= 0) {
+          setInspectorCollapsed(true);
+        } else {
+          setInspectorCollapsed(false);
+          setInspectorHeight(finalH);
+        }
       }
     };
     window.addEventListener("mousemove", onMouseMove);
@@ -796,8 +808,8 @@ export default function App() {
     invoke("start_queue_mode").catch(console.error);
   };
 
-  const handleDropOnItem = (targetId: string) => {
-    const fromId = draggedIdRef.current;
+  const handleDropOnItem = (fromIdFromTransfer: string, targetId: string) => {
+    const fromId = fromIdFromTransfer || draggedIdRef.current;
     draggedIdRef.current = null;
     if (!fromId || fromId === targetId || !isTauri()) return;
     invoke("reorder_downloads", { fromId, toId: targetId }).catch(console.error);
@@ -928,6 +940,7 @@ export default function App() {
   return (
     <div
       dir={isRtl ? "rtl" : "ltr"}
+      onContextMenu={(e) => e.preventDefault()}
       style={{ ...cssVars, backgroundColor: theme.windowBg, color: theme.textPrimary }}
       className="h-screen w-screen flex flex-col overflow-hidden text-[13px]"
     >
@@ -1185,110 +1198,128 @@ export default function App() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowAddModal(true)}
-                style={{ backgroundColor: theme.accent }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-white text-xs font-medium shadow-sm hover:opacity-95"
+                style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                className="h-8 flex items-center gap-1.5 px-3 rounded-md text-xs font-semibold shadow-sm hover:opacity-95 leading-none"
               >
-                <Plus size={14} />
-                {t.addUrl}
+                <Plus size={14} className="shrink-0" />
+                <span>{t.addUrl}</span>
               </button>
-              <button
-                onClick={handleResumeAll}
-                title={t.resumeAll}
-                aria-label={t.resumeAll}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
-              >
-                <Play size={14} />
-              </button>
-              <button
-                onClick={handleStartQueueMode}
-                title={
-                  isPt
-                    ? "Iniciar modo fila (baixa 1 arquivo por vez na ordem)"
-                    : "Start queue mode (downloads 1 file at a time in order)"
-                }
-                aria-label={isPt ? "Modo fila" : "Queue mode"}
-                style={{
-                  backgroundColor:
-                    settings.max_concurrent_downloads === 1
-                      ? theme.accentSoft
-                      : theme.btnSecondaryBg,
-                  borderColor:
-                    settings.max_concurrent_downloads === 1 ? theme.accent : theme.border,
-                  color:
-                    settings.max_concurrent_downloads === 1
-                      ? theme.accentText
-                      : theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
-              >
-                <PhQueue size={15} weight="duotone" />
-              </button>
-              <button
-                onClick={handlePauseAll}
-                title={t.pauseAll}
-                aria-label={t.pauseAll}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
-              >
-                <Pause size={14} />
-              </button>
-              <button
-                onClick={handleRemoveSelected}
-                disabled={selectedIds.length === 0}
-                title={selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
-                aria-label={t.remove}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center disabled:opacity-40 hover:opacity-90"
-              >
-                <Trash2 size={14} />
-              </button>
+
+              {[
+                {
+                  id: "resume",
+                  label: t.resumeAll,
+                  onClick: handleResumeAll,
+                  icon: <Play size={14} />,
+                  active: false,
+                  disabled: false,
+                },
+                {
+                  id: "queue",
+                  label: isPt ? "Modo Fila (1 por vez)" : "Queue Mode (1 at a time)",
+                  onClick: handleStartQueueMode,
+                  icon: <PhQueue size={15} weight="duotone" />,
+                  active: settings.max_concurrent_downloads === 1,
+                  disabled: false,
+                },
+                {
+                  id: "pause",
+                  label: t.pauseAll,
+                  onClick: handlePauseAll,
+                  icon: <Pause size={14} />,
+                  active: false,
+                  disabled: false,
+                },
+                {
+                  id: "remove",
+                  label: selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove,
+                  onClick: handleRemoveSelected,
+                  icon: <Trash2 size={14} />,
+                  active: false,
+                  disabled: selectedIds.length === 0,
+                },
+              ].map((btn) => (
+                <div key={btn.id} className="relative group">
+                  <button
+                    onClick={btn.onClick}
+                    disabled={btn.disabled}
+                    aria-label={btn.label}
+                    style={{
+                      backgroundColor: btn.active ? theme.accentSoft : theme.btnSecondaryBg,
+                      borderColor: btn.active ? theme.accent : theme.border,
+                      color: btn.active ? theme.accentText : theme.textPrimary,
+                    }}
+                    className="w-8 h-8 rounded-md border flex items-center justify-center disabled:opacity-40 hover:opacity-90"
+                  >
+                    {btn.icon}
+                  </button>
+                  <div
+                    style={{
+                      backgroundColor: theme.modalBg,
+                      borderColor: theme.borderStrong,
+                      color: theme.textPrimary,
+                    }}
+                    className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-9 z-50 px-2 py-1 rounded-md border shadow-lg text-[11px] font-medium whitespace-nowrap"
+                  >
+                    {btn.label}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleToggleSpeedLimit}
-                title={
-                  settings.speed_limit_mbps > 0
-                    ? `${isPt ? "Desativar limite" : "Disable speed limit"} (${settings.speed_limit_mbps} MB/s)`
-                    : `${isPt ? "Ativar limite" : "Enable speed limit"} (${lastNonZeroLimit} MB/s)`
-                }
-                aria-label={isPt ? "Alternar limite de velocidade" : "Toggle speed limit"}
-                style={{
-                  backgroundColor:
-                    settings.speed_limit_mbps > 0 ? theme.accentSoft : theme.btnSecondaryBg,
-                  borderColor: settings.speed_limit_mbps > 0 ? theme.accent : theme.border,
-                  color: settings.speed_limit_mbps > 0 ? theme.accentText : theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
-              >
-                <PhGauge size={16} weight="duotone" />
-              </button>
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                title={t.settings}
-                aria-label={t.settings}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
-              >
-                <Settings size={15} />
-              </button>
+              <div className="relative group">
+                <button
+                  onClick={handleToggleSpeedLimit}
+                  aria-label={isPt ? "Alternar limite de velocidade" : "Toggle speed limit"}
+                  style={{
+                    backgroundColor:
+                      settings.speed_limit_mbps > 0 ? theme.accentSoft : theme.btnSecondaryBg,
+                    borderColor: settings.speed_limit_mbps > 0 ? theme.accent : theme.border,
+                    color: settings.speed_limit_mbps > 0 ? theme.accentText : theme.textPrimary,
+                  }}
+                  className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+                >
+                  <PhGauge size={16} weight="duotone" />
+                </button>
+                <div
+                  style={{
+                    backgroundColor: theme.modalBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.textPrimary,
+                  }}
+                  className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-9 z-50 px-2 py-1 rounded-md border shadow-lg text-[11px] font-medium whitespace-nowrap"
+                >
+                  {settings.speed_limit_mbps > 0
+                    ? `${isPt ? "Desativar limite" : "Disable limit"} (${settings.speed_limit_mbps} MB/s)`
+                    : `${isPt ? "Ativar limite" : "Enable limit"} (${lastNonZeroLimit} MB/s)`}
+                </div>
+              </div>
+
+              <div className="relative group">
+                <button
+                  onClick={() => setShowSettingsModal(true)}
+                  aria-label={t.settings}
+                  style={{
+                    backgroundColor: theme.btnSecondaryBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+                >
+                  <Settings size={15} />
+                </button>
+                <div
+                  style={{
+                    backgroundColor: theme.modalBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.textPrimary,
+                  }}
+                  className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-9 z-50 px-2 py-1 rounded-md border shadow-lg text-[11px] font-medium whitespace-nowrap"
+                >
+                  {t.settings}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1356,13 +1387,24 @@ export default function App() {
             )}
           </div>
 
-          {/* COMPACT NEUTRAL SPLITTER (5px, no color change, no animation) */}
+          {/* COMPACT NEUTRAL SPLITTER (draggable even when collapsed, 60fps direct DOM) */}
           <div
             onMouseDown={() => {
               isDraggingRef.current = true;
+              setIsDraggingSplitter(true);
+              if (inspectorCollapsed) {
+                setInspectorCollapsed(false);
+              }
               document.body.style.cursor = "row-resize";
             }}
-            onDoubleClick={() => setInspectorHeight((h) => (h > 0 ? 0 : 250))}
+            onDoubleClick={() => {
+              if (inspectorCollapsed || inspectorHeight <= 0) {
+                setInspectorCollapsed(false);
+                setInspectorHeight(250);
+              } else {
+                setInspectorCollapsed(true);
+              }
+            }}
             style={{ backgroundColor: theme.splitterBg }}
             className="h-[5px] shrink-0 cursor-row-resize flex items-center justify-center select-none"
           >
@@ -1372,15 +1414,18 @@ export default function App() {
             />
           </div>
 
-          {/* BOTTOM INSPECTOR PANEL (smooth collapse/expand) */}
+          {/* BOTTOM INSPECTOR PANEL (60fps drag + smooth collapse/expand) */}
           {selectedDownload && (
             <div
+              ref={inspectorRef}
               style={{
                 height: inspectorCollapsed || inspectorHeight <= 0 ? "0px" : `${inspectorHeight}px`,
                 opacity: inspectorCollapsed || inspectorHeight <= 0 ? 0 : 1,
                 backgroundColor: theme.panelBg,
               }}
-              className="shrink-0 flex flex-col overflow-hidden transition-[height,opacity] duration-200 ease-out"
+              className={`shrink-0 flex flex-col overflow-hidden ${
+                isDraggingSplitter ? "transition-none" : "transition-[height,opacity] duration-200 ease-out"
+              }`}
             >
               {/* Inspector Header */}
               <div
@@ -1637,32 +1682,32 @@ export default function App() {
           borderColor: theme.border,
           color: theme.textMuted,
         }}
-        className="h-7 shrink-0 px-3.5 border-t flex items-center justify-between text-[11px] select-none relative"
+        className="h-7 shrink-0 px-3 border-t flex items-center justify-between text-[11px] leading-none select-none relative"
       >
-        <div className="flex items-center gap-4">
-          <span>
-            {isPt ? "Ativos:" : "Active:"}{" "}
-            <strong style={{ color: theme.textPrimary }} className="font-mono">
+        <div className="flex items-center gap-3.5">
+          <span className="inline-flex items-center gap-1 leading-none">
+            <span>{isPt ? "Ativos:" : "Active:"}</span>
+            <strong style={{ color: theme.textPrimary }} className="font-mono font-semibold">
               {counts.active}
             </strong>
           </span>
-          <span>
-            {isPt ? "Concluídos:" : "Completed:"}{" "}
-            <strong style={{ color: theme.textPrimary }} className="font-mono">
+          <span className="inline-flex items-center gap-1 leading-none">
+            <span>{isPt ? "Concluídos:" : "Completed:"}</span>
+            <strong style={{ color: theme.textPrimary }} className="font-mono font-semibold">
               {counts.completed}
             </strong>
           </span>
         </div>
 
-        <div className="flex items-center gap-3.5 font-mono">
+        <div className="flex items-center gap-2.5 font-mono">
           {/* Clickable Speed Limit with Upward Dropdown Popover */}
-          <div className="relative">
+          <div className="relative flex items-center">
             <button
               onClick={() => setShowLimitMenu((v) => !v)}
               title={isPt ? "Alterar limite de velocidade" : "Change speed limit"}
-              className="flex items-center gap-1 hover:opacity-85 cursor-pointer"
+              className="inline-flex items-center gap-1 leading-none hover:opacity-85 cursor-pointer"
             >
-              <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} />
+              <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} className="shrink-0" />
               <strong style={{ color: theme.textPrimary }} className="font-medium">
                 {settings.speed_limit_mbps > 0
                   ? `${settings.speed_limit_mbps} MB/s`
@@ -1703,7 +1748,7 @@ export default function App() {
                         }}
                         style={{
                           backgroundColor: active ? theme.accent : "transparent",
-                          color: active ? "#ffffff" : theme.textPrimary,
+                          color: active ? theme.accentFg ?? "#ffffff" : theme.textPrimary,
                         }}
                         className="w-full px-2.5 py-1.5 rounded-md text-left flex items-center gap-2 hover:opacity-90 font-medium"
                       >
@@ -2636,9 +2681,18 @@ export default function App() {
                         className="px-3.5 py-2.5 flex items-center justify-between"
                       >
                         <span style={{ color: theme.textMuted }}>Repository</span>
-                        <span className="font-mono text-[11px]" style={{ color: theme.accentText }}>
+                        <button
+                          onClick={() =>
+                            isTauri() &&
+                            invoke("open_external_url", {
+                              url: "https://github.com/1911Frost/volt-download-manager",
+                            }).catch(console.error)
+                          }
+                          className="font-mono text-[11px] hover:underline cursor-pointer"
+                          style={{ color: theme.accentText }}
+                        >
                           github.com/1911Frost/volt-download-manager
-                        </span>
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -2652,8 +2706,8 @@ export default function App() {
             >
               <button
                 onClick={() => setShowSettingsModal(false)}
-                style={{ backgroundColor: theme.accent }}
-                className="px-4 py-1.5 rounded-md text-white text-xs font-medium"
+                style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                className="px-4 py-1.5 rounded-md text-xs font-semibold"
               >
                 {t.done}
               </button>
