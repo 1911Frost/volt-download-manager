@@ -1,69 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <!-- Continuous vertical Fluent gradient (electric blue -> bright cyan -> luminous ice-white tip) -->
-    <linearGradient id="fluentGrad" gradientUnits="userSpaceOnUse" x1="256" y1="112" x2="256" y2="404">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="28%" stop-color="#0EA5E9"/>
-      <stop offset="62%" stop-color="#38BDF8"/>
-      <stop offset="85%" stop-color="#A5F3FC"/>
-      <stop offset="100%" stop-color="#FFFFFF"/>
-    </linearGradient>
-
-    <!-- Glossy glass specular bevel rim on BOTH upper bars and lower arrow (top-to-bottom: soft light-white -> pure bright white) -->
-    <linearGradient id="glossRim" gradientUnits="userSpaceOnUse" x1="256" y1="112" x2="256" y2="404">
-      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.72"/>
-      <stop offset="38%" stop-color="#E2E8F0" stop-opacity="0.84"/>
-      <stop offset="72%" stop-color="#F1F5F9" stop-opacity="0.94"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
-    </linearGradient>
-
-    <!-- Glossy glass surface reflection across BOTH upper bars and lower arrow -->
-    <linearGradient id="glossSheen" gradientUnits="userSpaceOnUse" x1="150" y1="112" x2="360" y2="404">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.20"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
-    </linearGradient>
-
-    <!-- Crisp subtle 3D elevation shadow under the glossy symbol (no bloom) -->
-    <filter id="symbolDepth" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.6"/>
-    </filter>
-  </defs>
-
-  <!-- Flat Darker Single-Color Squircle Base (#0A1326), no border, no sheen -->
-  <rect x="36" y="36" width="440" height="440" rx="102" ry="102" fill="#0A1326"/>
-
-  <!-- Fluent Design Glossy Inner Symbol (matching bevel & gloss across bars AND lower arrow) -->
-  <g filter="url(#symbolDepth)">
-    <!-- 3 Upper Staggered Segments -->
-    <rect x="181" y="114" width="26" height="42" rx="7" fill="url(#fluentGrad)"/>
-    <rect x="243" y="114" width="26" height="82" rx="7" fill="url(#fluentGrad)"/>
-    <rect x="305" y="114" width="26" height="102" rx="7" fill="url(#fluentGrad)"/>
-
-    <rect x="181" y="114" width="26" height="42" rx="7" fill="url(#glossSheen)"/>
-    <rect x="243" y="114" width="26" height="82" rx="7" fill="url(#glossSheen)"/>
-    <rect x="305" y="114" width="26" height="102" rx="7" fill="url(#glossSheen)"/>
-
-    <rect x="182.25" y="115.25" width="23.5" height="39.5" rx="6" fill="none" stroke="url(#glossRim)" stroke-width="2.5"/>
-    <rect x="244.25" y="115.25" width="23.5" height="79.5" rx="6" fill="none" stroke="url(#glossRim)" stroke-width="2.5"/>
-    <rect x="306.25" y="115.25" width="23.5" height="99.5" rx="6" fill="none" stroke="url(#glossRim)" stroke-width="2.5"/>
-
-    <!-- Lower Arrow: Layer 1 (Outer Specular Glossy Bevel Rim, 26px) -->
-    <path d="M 194 184 L 194 286 L 140 286 L 256 396 L 372 286 L 318 286 L 318 244"
-          fill="none" stroke="url(#glossRim)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 256 224 L 256 392"
-          fill="none" stroke="url(#glossRim)" stroke-width="26" stroke-linecap="round"/>
-
-    <!-- Lower Arrow: Layer 2 (Inner Fluent Gradient Core, 21px -> leaves crisp 2.5px glossy rim all around) -->
-    <path d="M 194 184 L 194 286 L 140 286 L 256 396 L 372 286 L 318 286 L 318 244"
-          fill="none" stroke="url(#fluentGrad)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 256 224 L 256 392"
-          fill="none" stroke="url(#fluentGrad)" stroke-width="21" stroke-linecap="round"/>
-
-    <!-- Lower Arrow: Layer 3 (Matching Glossy Surface Sheen, 21px) -->
-    <path d="M 194 184 L 194 286 L 140 286 L 256 396 L 372 286 L 318 286 L 318 244"
-          fill="none" stroke="url(#glossSheen)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 256 224 L 256 392"
-          fill="none" stroke="url(#glossSheen)" stroke-width="21" stroke-linecap="round"/>
-  </g>
+  <rect x="36" y="36" width="440" height="440" rx="102" ry="102" fill="#0078D4"/>
+  <rect x="181" y="114" width="26" height="42" rx="7" fill="#FFFFFF"/>
+  <rect x="243" y="114" width="26" height="82" rx="7" fill="#FFFFFF"/>
+  <rect x="305" y="114" width="26" height="102" rx="7" fill="#FFFFFF"/>
+  <path d="M 194 184 L 194 286 L 140 286 L 256 396 L 372 286 L 318 286 L 318 244"
+        fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 256 224 L 256 392"
+        fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round"/>
 </svg>

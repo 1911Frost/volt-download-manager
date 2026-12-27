@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import voltIcon from "./assets/voltdm-icon.svg";
+import { VoltLogo } from "./components/VoltLogo";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -996,11 +996,7 @@ export default function App() {
         className="h-10 shrink-0 flex items-center justify-between pl-3.5 pr-1 border-b"
       >
         <div data-tauri-drag-region className="flex items-center gap-2 pointer-events-none">
-          <img
-            src={voltIcon}
-            alt="VoltDM"
-            className="w-6 h-6 rounded-md shadow-sm"
-          />
+          <VoltLogo theme={theme} size={22} />
           <span className="font-semibold tracking-tight text-[13.5px]">VoltDM</span>
         </div>
 
@@ -2850,11 +2846,7 @@ export default function App() {
                 {settingsTab === "info" && (
                   <div className="flex flex-col gap-4">
                     <div className="flex items-center gap-3.5">
-                      <img
-                        src={voltIcon}
-                        alt="VoltDM"
-                        className="w-12 h-12 rounded-xl shadow-sm shrink-0"
-                      />
+                      <VoltLogo theme={theme} size={48} className="shadow-sm" />
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="font-bold text-base tracking-tight">VoltDM</h3>
