@@ -265,6 +265,41 @@ fn add_media_download(
 }
 
 #[tauri::command]
+async fn compute_file_sha256(path: String) -> Result<String, String> {
+    if !std::path::Path::new(&path).exists() {
+        return Err("File not found on disk.".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let out = std::process::Command::new("certutil")
+                .args(["-hashfile", &path, "SHA256"])
+                .creation_flags(0x08000000)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err("Failed to compute SHA-256 hash.".into());
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                let cleaned = line.trim().replace(' ', "");
+                if cleaned.len() == 64 && cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Ok(cleaned.to_lowercase());
+                }
+            }
+            Err("Could not parse SHA-256 output.".into())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Err("SHA-256 verifier is currently supported on Windows.".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn open_in_explorer(app: AppHandle, state: State<'_, AppState>, path: String) -> bool {
     if !std::path::Path::new(&path).exists() {
         state.manager.check_missing_files(&app);
@@ -563,6 +598,7 @@ pub fn run() {
             resume_all,
             get_media_tools_status,
             add_media_download,
+            compute_file_sha256,
             open_in_explorer,
             open_directory
         ])

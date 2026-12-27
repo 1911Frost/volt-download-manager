@@ -1268,7 +1268,20 @@ impl DownloadManager {
             }
         }
         self.emit_state(&app);
-        self.pump_queue(app);
+        self.pump_queue(app.clone());
+
+        // Check if all active/queued downloads are now finished to run post-queue action
+        let any_pending = self
+            .downloads
+            .read()
+            .iter()
+            .any(|d| d.status == "downloading" || d.status == "queued");
+        if !any_pending {
+            let action = self.settings.read().on_queue_complete.clone();
+            if action != "none" {
+                execute_post_queue_action(app, &action);
+            }
+        }
     }
 
     fn claim_or_split_segment(
@@ -1698,4 +1711,69 @@ fn create_initial_segments(total_size: u64, count: usize) -> Vec<Segment> {
         });
     }
     segs
+}
+
+fn execute_post_queue_action(app: AppHandle, action: &str) {
+    match action {
+        "close" => {
+            app.exit(0);
+        }
+        "sleep" => {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+            }
+        }
+        "shutdown" => {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/s", "/t", "30", "/c", "VoltDM: All downloads completed."])
+                    .creation_flags(0x08000000)
+                    .spawn();
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_create_initial_segments_contiguous_and_exact() {
+        let total = 10_000_003u64;
+        let segs = create_initial_segments(total, 8);
+        assert_eq!(segs.len(), 8);
+        assert_eq!(segs[0].start, 0);
+        assert_eq!(segs.last().unwrap().end, total - 1);
+        for w in segs.windows(2) {
+            assert_eq!(w[0].end + 1, w[1].start);
+        }
+    }
+
+    #[test]
+    fn test_sanitize_filename_removes_windows_reserved_chars() {
+        assert_eq!(sanitize_filename("my:file*name?.zip"), "my_file_name_.zip");
+        assert_eq!(sanitize_filename("   ...  "), "download.bin");
+    }
+
+    #[test]
+    fn test_extract_content_disposition() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            "content-disposition",
+            HeaderValue::from_static("attachment; filename=\"installer_v2.exe\""),
+        );
+        assert_eq!(
+            extract_content_disposition(&h),
+            Some("installer_v2.exe".to_string())
+        );
+    }
 }

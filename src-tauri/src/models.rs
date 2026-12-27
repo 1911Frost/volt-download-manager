@@ -109,6 +109,10 @@ fn default_enable_video() -> bool {
     true
 }
 
+fn default_on_queue_complete() -> String {
+    "none".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -129,6 +133,8 @@ pub struct AppSettings {
     pub max_concurrent_downloads: usize, // 0 = unlimited
     #[serde(default = "default_enable_video")]
     pub enable_video_downloads: bool,
+    #[serde(default = "default_on_queue_complete")]
+    pub on_queue_complete: String, // "none" | "close" | "sleep" | "shutdown"
     #[serde(default)]
     pub hotkeys: HotkeysConfig,
 }
@@ -156,6 +162,7 @@ impl Default for AppSettings {
             auto_connections: true,
             max_concurrent_downloads: 3,
             enable_video_downloads: true,
+            on_queue_complete: "none".into(),
             hotkeys: HotkeysConfig::default(),
         }
     }

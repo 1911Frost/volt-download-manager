@@ -96,6 +96,7 @@ export interface AppSettings {
   auto_connections: boolean;
   max_concurrent_downloads?: number;
   enable_video_downloads?: boolean;
+  on_queue_complete?: "none" | "close" | "sleep" | "shutdown";
   hotkeys?: HotkeysConfig;
 }
 

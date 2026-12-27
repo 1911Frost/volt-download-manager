@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadRow } from "./components/DownloadRow";
 import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadModal";
+import { ChecksumVerifier } from "./components/ChecksumVerifier";
 import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
   Zap,
@@ -112,6 +113,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   auto_connections: true,
   max_concurrent_downloads: 3,
   enable_video_downloads: true,
+  on_queue_complete: "none",
   hotkeys: DEFAULT_HOTKEYS,
 };
 
@@ -1364,6 +1366,9 @@ export default function App() {
                     </div>
                     <div className="font-mono break-all">{selectedDownload.save_path}</div>
                   </div>
+                  {selectedDownload.status === "completed" && !selectedDownload.file_missing && (
+                    <ChecksumVerifier filePath={selectedDownload.save_path} theme={theme} />
+                  )}
                   <div>
                     <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
                       {t.rangeSupport}
@@ -1580,6 +1585,31 @@ export default function App() {
                         <option value={5}>5</option>
                         <option value={8}>8</option>
                         <option value={0}>Unlimited</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs mb-1">
+                        When All Downloads Complete
+                      </label>
+                      <select
+                        value={settings.on_queue_complete ?? "none"}
+                        onChange={(e) =>
+                          updateSettings({
+                            on_queue_complete: e.target.value as "none" | "close" | "sleep" | "shutdown",
+                          })
+                        }
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
+                      >
+                        <option value="none">Do nothing</option>
+                        <option value="close">Close VoltDM</option>
+                        <option value="sleep">Sleep Windows</option>
+                        <option value="shutdown">Shutdown Windows (30s)</option>
                       </select>
                     </div>
 
