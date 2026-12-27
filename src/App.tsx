@@ -2264,7 +2264,9 @@ export default function App() {
 
                     <div>
                       <label className="block text-xs mb-1">
-                        Max Concurrent Downloads (0 = Unlimited)
+                        {isPt
+                          ? "Downloads Simultâneos Máximos (0 = Ilimitado)"
+                          : "Max Concurrent Downloads (0 = Unlimited)"}
                       </label>
                       <select
                         value={settings.max_concurrent_downloads ?? 3}
@@ -2278,18 +2280,18 @@ export default function App() {
                         }}
                         className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
                       >
-                        <option value={1}>1 (Sequential Queue)</option>
+                        <option value={1}>{isPt ? "1 (Fila Sequencial)" : "1 (Sequential Queue)"}</option>
                         <option value={2}>2</option>
-                        <option value={3}>3 (Recommended)</option>
+                        <option value={3}>{isPt ? "3 (Recomendado)" : "3 (Recommended)"}</option>
                         <option value={5}>5</option>
                         <option value={8}>8</option>
-                        <option value={0}>Unlimited</option>
+                        <option value={0}>{isPt ? "Ilimitado" : "Unlimited"}</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="block text-xs mb-1">
-                        When All Downloads Complete
+                        {isPt ? "Ao Concluir Todos os Downloads" : "When All Downloads Complete"}
                       </label>
                       <select
                         value={settings.on_queue_complete ?? "none"}
@@ -2305,10 +2307,10 @@ export default function App() {
                         }}
                         className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
                       >
-                        <option value="none">Do nothing</option>
-                        <option value="close">Close VoltDM</option>
-                        <option value="sleep">Sleep Windows</option>
-                        <option value="shutdown">Shutdown Windows (30s)</option>
+                        <option value="none">{isPt ? "Não fazer nada" : "Do nothing"}</option>
+                        <option value="close">{isPt ? "Fechar o VoltDM" : "Close VoltDM"}</option>
+                        <option value="sleep">{isPt ? "Suspender o Windows" : "Sleep Windows"}</option>
+                        <option value="shutdown">{isPt ? "Desligar o Windows (30s)" : "Shutdown Windows (30s)"}</option>
                       </select>
                     </div>
 
@@ -2425,10 +2427,14 @@ export default function App() {
                       />
                       <div>
                         <div className="text-xs font-medium">
-                          Enable Video &amp; MP3 Downloads (yt-dlp)
+                          {isPt
+                            ? "Ativar Downloads de Vídeo e MP3 (yt-dlp)"
+                            : "Enable Video & MP3 Downloads (yt-dlp)"}
                         </div>
                         <div style={{ color: theme.textMuted }} className="text-[11px]">
-                          Optional. Disable to ignore floating video capture requests and never download yt-dlp.
+                          {isPt
+                            ? "Opcional. Desative para ignorar capturas do botão flutuante de vídeo e nunca baixar yt-dlp/ffmpeg."
+                            : "Optional. Disable to ignore floating video capture requests and never download yt-dlp/ffmpeg."}
                         </div>
                       </div>
                     </label>

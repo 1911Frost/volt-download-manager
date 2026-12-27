@@ -249,7 +249,7 @@ pub fn start_media_download(
             .arg("-N")
             .arg("8")
             .arg("--http-chunk-size")
-            .arg("10M")
+            .arg("16M")
             .arg("--progress-template")
             .arg("download:VOLTDM_PROG:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s")
             .arg("--print")
@@ -343,6 +343,7 @@ pub fn start_media_download(
         });
 
         let mut final_dest: Option<String> = None;
+        let mut ema_speed: f64 = 0.0;
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -368,7 +369,15 @@ pub fn start_media_download(
                             .ok()
                             .or_else(|| parts[2].parse::<f64>().ok())
                             .unwrap_or(0.0) as u64;
-                        let spd = parts[3].parse::<f64>().unwrap_or(0.0) as u64;
+                        let raw_spd = parts[3].parse::<f64>().unwrap_or(0.0);
+                        if raw_spd > 0.0 {
+                            ema_speed = if ema_speed <= 0.0 {
+                                raw_spd
+                            } else {
+                                ema_speed * 0.65 + raw_spd * 0.35
+                            };
+                        }
+                        let spd = ema_speed.round() as u64;
 
                         let mut list = manager.downloads.write();
                         if let Some(it) = list.iter_mut().find(|d| d.id == item_id) {
