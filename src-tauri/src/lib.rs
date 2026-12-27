@@ -1,0 +1,500 @@
+mod db;
+mod engine;
+mod models;
+
+use db::Database;
+use engine::{DownloadManager, DuplicateInfo};
+use models::{default_downloads_path, AppSettings, CapturedDownload, DownloadItem};
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+
+const FIXED_EXTENSION_ID: &str = "pmcfhhcdpoleahlapmoonlgfglpkkgfe";
+const EXT_TIMEOUT_SECS: u64 = 18;
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub struct AppState {
+    pub manager: Arc<DownloadManager>,
+    pub last_ext_ping: Arc<AtomicU64>,
+    pub tray_autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+}
+
+impl AppState {
+    pub fn is_ext_connected(&self) -> bool {
+        let last = self.last_ext_ping.load(Ordering::Relaxed);
+        if last == 0 {
+            return false;
+        }
+        now_secs().saturating_sub(last) <= EXT_TIMEOUT_SECS
+    }
+}
+
+/// Enables or disables launching VoltDM minimized to the system tray on Windows startup
+#[cfg(target_os = "windows")]
+fn apply_windows_autostart(enabled: bool) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+    std::thread::spawn(move || {
+        if enabled {
+            if let Ok(exe_path) = std::env::current_exe() {
+                let cmd_val = format!("\"{}\" --minimized", exe_path.to_string_lossy());
+                let _ = std::process::Command::new("reg")
+                    .args(["add", RUN_KEY, "/v", "VoltDM", "/t", "REG_SZ", "/d", &cmd_val, "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", RUN_KEY, "/v", "VoltDM", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_windows_autostart(_enabled: bool) {}
+
+#[tauri::command]
+fn get_downloads(state: State<'_, AppState>) -> Vec<DownloadItem> {
+    state.manager.downloads.read().clone()
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> AppSettings {
+    state.manager.settings.read().clone()
+}
+
+#[tauri::command]
+fn save_settings(state: State<'_, AppState>, settings: AppSettings) {
+    let prev_autostart = state.manager.settings.read().start_with_windows;
+    *state.manager.settings.write() = settings.clone();
+    state.manager.db.save_settings(&settings);
+
+    if prev_autostart != settings.start_with_windows {
+        apply_windows_autostart(settings.start_with_windows);
+    }
+    if let Some(ref item) = *state.tray_autostart_item.lock() {
+        let _ = item.set_checked(settings.start_with_windows);
+    }
+}
+
+#[tauri::command]
+fn get_default_download_dir() -> String {
+    default_downloads_path()
+}
+
+#[tauri::command]
+fn pick_download_folder() -> Option<String> {
+    rfd::FileDialog::new()
+        .pick_folder()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_extension_status(state: State<'_, AppState>) -> bool {
+    state.is_ext_connected()
+}
+
+#[tauri::command]
+fn refresh_extension_status(app: AppHandle, state: State<'_, AppState>) -> bool {
+    let connected = state.is_ext_connected();
+    let _ = app.emit("extension-status", connected);
+    connected
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<'_, AppState>) {
+    state.manager.pause_all(&app);
+    app.exit(0);
+}
+
+#[tauri::command]
+fn check_duplicate(
+    state: State<'_, AppState>,
+    url: String,
+    filename: Option<String>,
+) -> Option<DuplicateInfo> {
+    state.manager.check_duplicate(&url, filename.as_deref())
+}
+
+#[tauri::command]
+fn add_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    connections: usize,
+    filename: Option<String>,
+    referrer: Option<String>,
+    user_agent: Option<String>,
+    cookies: Option<String>,
+    known_size: Option<u64>,
+    duplicate_action: Option<String>,
+) -> Result<DownloadItem, String> {
+    state.manager.add_download_fast(
+        app,
+        url,
+        connections,
+        filename,
+        referrer,
+        user_agent,
+        cookies,
+        known_size,
+        duplicate_action,
+    )
+}
+
+#[tauri::command]
+fn resume_with_refresh(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    url: Option<String>,
+    referrer: Option<String>,
+    user_agent: Option<String>,
+    cookies: Option<String>,
+) {
+    state
+        .manager
+        .resume_with_refresh(app, id, url, referrer, user_agent, cookies);
+}
+
+#[tauri::command]
+fn pause_download(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.manager.pause_download(&app, &id);
+}
+
+#[tauri::command]
+fn resume_download(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.manager.resume_download(app, id);
+}
+
+#[tauri::command]
+fn remove_download(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.manager.remove_download(&app, &id);
+}
+
+#[tauri::command]
+fn remove_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    delete_files: bool,
+) {
+    state.manager.remove_downloads(&app, &ids, delete_files);
+}
+
+#[tauri::command]
+fn redownload_item(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.manager.redownload_item(app, id);
+}
+
+#[tauri::command]
+fn check_missing_files(app: AppHandle, state: State<'_, AppState>) {
+    state.manager.check_missing_files(&app);
+}
+
+#[tauri::command]
+fn pause_all(app: AppHandle, state: State<'_, AppState>) {
+    state.manager.pause_all(&app);
+}
+
+#[tauri::command]
+fn resume_all(app: AppHandle, state: State<'_, AppState>) {
+    state.manager.resume_all(app);
+}
+
+#[tauri::command]
+fn open_in_explorer(app: AppHandle, state: State<'_, AppState>, path: String) -> bool {
+    if !std::path::Path::new(&path).exists() {
+        state.manager.check_missing_files(&app);
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer")
+            .args(["/select,", &path])
+            .spawn();
+    }
+    true
+}
+
+#[tauri::command]
+fn open_directory(path: String) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(&path)
+            .spawn();
+    }
+}
+
+fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:45892").await else {
+            return;
+        };
+
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let app_c = app.clone();
+            let ping_c = Arc::clone(&last_ping);
+
+            tokio::spawn(async move {
+                let (reader, mut writer) = stream.into_split();
+                let mut lines = BufReader::new(reader).lines();
+
+                while let Ok(Some(line)) = lines.next_line().await {
+                    ping_c.store(now_secs(), Ordering::Relaxed);
+                    let _ = app_c.emit("extension-status", true);
+
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if val.get("type").and_then(|v| v.as_str()) == Some("ping") {
+                            let _ = writer.write_all(b"{\"status\":\"ok\"}\n").await;
+                            continue;
+                        }
+                        if let Ok(captured) = serde_json::from_value::<CapturedDownload>(val) {
+                            if let Some(win) = app_c.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.unminimize();
+                                let _ = win.set_focus();
+                            }
+                            let _ = app_c.emit("browser-download-captured", captured);
+                            let _ = writer.write_all(b"{\"status\":\"captured\"}\n").await;
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn auto_register_native_host_async() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    std::thread::spawn(move || {
+        let Ok(current_exe) = std::env::current_exe() else {
+            return;
+        };
+        let Some(exe_dir) = current_exe.parent() else {
+            return;
+        };
+
+        let candidate_same_dir = exe_dir.join("voltdm-native-host.exe");
+        let candidate_release = exe_dir
+            .parent()
+            .map(|p| p.join("release").join("voltdm-native-host.exe"));
+
+        let host_exe = if candidate_same_dir.exists() {
+            candidate_same_dir
+        } else if let Some(ref rel) = candidate_release {
+            if rel.exists() {
+                rel.clone()
+            } else {
+                return;
+            }
+        } else {
+            return;
+        };
+
+        let mut data_dir = dirs::data_local_dir().unwrap_or_else(|| exe_dir.to_path_buf());
+        data_dir.push("VoltDM");
+        let _ = std::fs::create_dir_all(&data_dir);
+        let manifest_path = data_dir.join("com.voltdm.native.json");
+
+        let manifest = serde_json::json!({
+            "name": "com.voltdm.native",
+            "description": "VoltDM Native Messaging Host",
+            "path": host_exe.to_string_lossy(),
+            "type": "stdio",
+            "allowed_origins": [format!("chrome-extension://{}/", FIXED_EXTENSION_ID)]
+        });
+
+        if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
+            let already_same = std::fs::read_to_string(&manifest_path)
+                .map(|existing| existing == json_str)
+                .unwrap_or(false);
+
+            if !already_same && std::fs::write(&manifest_path, json_str).is_ok() {
+                let manifest_str = manifest_path.to_string_lossy().to_string();
+                let reg_keys = [
+                    r"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.voltdm.native",
+                    r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.voltdm.native",
+                    r"HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.voltdm.native",
+                ];
+                for key in reg_keys {
+                    let _ = std::process::Command::new("reg")
+                        .args(["add", key, "/ve", "/t", "REG_SZ", "/d", &manifest_str, "/f"])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                }
+            }
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let db = Arc::new(Database::open().expect("Failed to open SQLite database"));
+    let manager = Arc::new(DownloadManager::new(db));
+    let initial_autostart = manager.settings.read().start_with_windows;
+    let last_ping = Arc::new(AtomicU64::new(0));
+    let bridge_ping = Arc::clone(&last_ping);
+
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+
+    tauri::Builder::default()
+        .manage(AppState {
+            manager,
+            last_ext_ping: last_ping,
+            tray_autostart_item: Mutex::new(None),
+        })
+        .setup(move |app| {
+            // Show window normally unless launched with --minimized (Windows startup)
+            if !start_minimized {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+
+            #[cfg(target_os = "windows")]
+            auto_register_native_host_async();
+
+            start_native_bridge(app.handle().clone(), bridge_ping);
+
+            // Background watcher: detects if completed files were deleted or moved on disk
+            let watch_app = app.handle().clone();
+            let watch_mgr = Arc::clone(&app.state::<AppState>().manager);
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(3));
+                loop {
+                    interval.tick().await;
+                    watch_mgr.check_missing_files(&watch_app);
+                }
+            });
+
+            // System Tray Icon & Menu (with Start with Windows checkbox)
+            let show_item = MenuItem::with_id(app, "show", "Open VoltDM", true, None::<&str>)?;
+            let autostart_item = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Start with Windows (Tray)",
+                true,
+                initial_autostart,
+                None::<&str>,
+            )?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit VoltDM", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &autostart_item, &sep, &quit_item])?;
+
+            // Save reference so Settings UI can keep tray checkmark in sync
+            *app.state::<AppState>().tray_autostart_item.lock() = Some(autostart_item.clone());
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("VoltDM")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "autostart" => {
+                        let state = app.state::<AppState>();
+                        let updated = {
+                            let mut s = state.manager.settings.write();
+                            s.start_with_windows = !s.start_with_windows;
+                            s.clone()
+                        };
+                        state.manager.db.save_settings(&updated);
+                        apply_windows_autostart(updated.start_with_windows);
+                        if let Some(ref item) = *state.tray_autostart_item.lock() {
+                            let _ = item.set_checked(updated.start_with_windows);
+                        }
+                        let _ = app.emit("settings-updated", updated);
+                    }
+                    "quit" => {
+                        let state = app.state::<AppState>();
+                        state.manager.pause_all(app);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app)?;
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_downloads,
+            get_settings,
+            save_settings,
+            get_default_download_dir,
+            pick_download_folder,
+            get_extension_status,
+            refresh_extension_status,
+            hide_to_tray,
+            quit_app,
+            check_duplicate,
+            add_download,
+            resume_with_refresh,
+            pause_download,
+            resume_download,
+            remove_download,
+            remove_downloads,
+            redownload_item,
+            check_missing_files,
+            pause_all,
+            resume_all,
+            open_in_explorer,
+            open_directory
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running VoltDM");
+}

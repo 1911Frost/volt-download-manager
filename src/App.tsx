@@ -1,0 +1,2515 @@
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import voltIcon from "./assets/voltdm-icon.svg";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Zap,
+  Search,
+  Plus,
+  Settings,
+  Trash2,
+  Pause,
+  Play,
+  FolderOpen,
+  Folder,
+  Download,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Info,
+  Cpu,
+  FileArchive,
+  Film,
+  Music,
+  FileText,
+  File,
+  Puzzle,
+  Sliders,
+  Palette,
+  Globe,
+  Sun,
+  Moon,
+  X,
+  Minus,
+  Square,
+  Activity,
+  RotateCcw,
+  RefreshCw,
+  AlertTriangle,
+  Keyboard,
+} from "lucide-react";
+import {
+  AppSettings,
+  CapturedDownload,
+  DarkThemeId,
+  DownloadCategory,
+  DownloadItem,
+  DuplicateInfo,
+  HotkeysConfig,
+  LanguageId,
+  LightThemeId,
+  ThemeId,
+} from "./types";
+import { DARK_THEMES, LIGHT_THEMES, resolveTheme } from "./themes";
+import { getTranslations, isRtlLanguage, LANGUAGES } from "./i18n";
+
+const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function formatSpeed(bytesPerSec: number): string {
+  if (!bytesPerSec || bytesPerSec <= 0) return "0.0 MB/s";
+  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(0)} KB/s`;
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function formatEta(remaining: number, speed: number): string {
+  if (speed <= 0 || remaining <= 0) return "--";
+  const secs = Math.ceil(remaining / speed);
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const remS = secs % 60;
+  if (mins < 60) return `${mins}m ${remS}s`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m`;
+}
+
+const DEFAULT_HOTKEYS: HotkeysConfig = {
+  remove: "Delete",
+  remove_and_delete: "Shift+Delete",
+  select_all: "Ctrl+A",
+  add_url: "Ctrl+N",
+  toggle_pause: "Space",
+  pause_all: "Ctrl+Shift+P",
+  resume_all: "Ctrl+Shift+R",
+  open_settings: "Ctrl+,",
+  focus_search: "Ctrl+F",
+};
+
+function normalizeKeyName(key: string): string {
+  if (key === " ") return "Space";
+  if (key === "Del") return "Delete";
+  if (key.length === 1) return key.toUpperCase();
+  return key;
+}
+
+function eventToHotkey(e: KeyboardEvent): string | null {
+  const ignored = ["Control", "Shift", "Alt", "Meta"];
+  if (ignored.includes(e.key)) return null;
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
+  if (e.shiftKey) parts.push("Shift");
+  if (e.altKey) parts.push("Alt");
+  parts.push(normalizeKeyName(e.key));
+  return parts.join("+");
+}
+
+function matchesHotkey(e: KeyboardEvent, combo: string | undefined): boolean {
+  if (!combo) return false;
+  const pressed = eventToHotkey(e);
+  if (!pressed) return false;
+  return pressed.toLowerCase() === combo.trim().toLowerCase();
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: "win11_light",
+  language: "en",
+  default_connections: 16,
+  speed_limit_mbps: 0,
+  save_directory: "C:\\Users\\Downloads",
+  dynamic_segmentation: true,
+  auto_capture_browser: true,
+  monitored_extensions: "*",
+  close_action: "ask",
+  start_with_windows: false,
+  auto_connections: true,
+  hotkeys: DEFAULT_HOTKEYS,
+};
+
+export default function App() {
+  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[] | null>(null);
+  const [filter, setFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  const [inspectorTab, setInspectorTab] = useState<"segments" | "details">("segments");
+
+  // Track last selected variation per mode
+  const [lastLightTheme, setLastLightTheme] = useState<LightThemeId>("win11_light");
+  const [lastDarkTheme, setLastDarkTheme] = useState<DarkThemeId>("win11_dark");
+
+  // Extension status
+  const [extConnected, setExtConnected] = useState(false);
+  const [showExtTooltip, setShowExtTooltip] = useState(false);
+  const [isRefreshingExt, setIsRefreshingExt] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [rememberCloseChoice, setRememberCloseChoice] = useState(false);
+
+  // Modals
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newUrl, setNewUrl] = useState("");
+  const [newConnections, setNewConnections] = useState(16);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<
+    "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language"
+  >("engine");
+  const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeysConfig | null>(null);
+  const [langSearch, setLangSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [capturedQueue, setCapturedQueue] = useState<CapturedDownload[]>([]);
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{
+    info: DuplicateInfo;
+    pending: CapturedDownload;
+    connections: number;
+  } | null>(null);
+
+  // Resizable bottom inspector (neutral 5px splitter)
+  const [inspectorHeight, setInspectorHeight] = useState(250);
+  const isDraggingRef = useRef(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
+  const theme = resolveTheme(settings.theme);
+  const t = useMemo(() => getTranslations(settings.language), [settings.language]);
+  const isRtl = isRtlLanguage(settings.language);
+  const hotkeys: HotkeysConfig = useMemo(
+    () => ({ ...DEFAULT_HOTKEYS, ...(settings.hotkeys ?? {}) }),
+    [settings.hotkeys]
+  );
+
+  // Initial load & Tauri event subscriptions
+  useEffect(() => {
+    if (!isTauri()) return;
+
+    invoke<AppSettings>("get_settings")
+      .then((s) => {
+        const resolved = resolveTheme(s.theme);
+        setSettings({ ...s, theme: resolved.id, hotkeys: { ...DEFAULT_HOTKEYS, ...(s.hotkeys ?? {}) } });
+        if (resolved.isDark) {
+          setLastDarkTheme(resolved.id as DarkThemeId);
+        } else {
+          setLastLightTheme(resolved.id as LightThemeId);
+        }
+        setNewConnections(s.default_connections);
+      })
+      .catch(console.error);
+
+    invoke<DownloadItem[]>("get_downloads")
+      .then((list) => {
+        setDownloads(list);
+        if (list.length > 0) { setSelectedIds([list[0].id]); setLastClickedId(list[0].id); }
+      })
+      .catch(console.error);
+
+    invoke<boolean>("get_extension_status")
+      .then(setExtConnected)
+      .catch(() => {});
+
+    const unlistenProgress = listen<DownloadItem[]>("downloads-updated", (event) => {
+      setDownloads(event.payload);
+    });
+
+    const unlistenCapture = listen<CapturedDownload>("browser-download-captured", (event) => {
+      setExtConnected(true);
+      setCapturedQueue((prev) => {
+        // Avoid pushing identical URL twice in the same pending queue
+        if (prev.some((p) => p.url === event.payload.url)) return prev;
+        return [...prev, event.payload];
+      });
+    });
+
+    const unlistenExt = listen<boolean>("extension-status", (event) => {
+      setExtConnected(event.payload);
+    });
+
+    const unlistenSettings = listen<AppSettings>("settings-updated", (event) => {
+      const resolved = resolveTheme(event.payload.theme);
+      setSettings({ ...event.payload, theme: resolved.id });
+    });
+
+    return () => {
+      unlistenProgress.then((fn) => fn());
+      unlistenCapture.then((fn) => fn());
+      unlistenExt.then((fn) => fn());
+      unlistenSettings.then((fn) => fn());
+    };
+  }, []);
+
+  // Splitter mouse handlers
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!isDraggingRef.current || !workspaceRef.current) return;
+      const rect = workspaceRef.current.getBoundingClientRect();
+      const rawHeight = rect.bottom - e.clientY;
+      const maxH = rect.height * 0.75;
+      if (rawHeight < 36) {
+        setInspectorHeight(0);
+      } else {
+        setInspectorHeight(Math.min(Math.max(rawHeight, 120), maxH));
+      }
+    };
+    const onMouseUp = () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        document.body.style.cursor = "";
+      }
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  const updateSettings = async (patch: Partial<AppSettings>) => {
+    const updated = { ...settings, ...patch };
+    setSettings(updated);
+    if (isTauri()) {
+      await invoke("save_settings", { settings: updated }).catch(console.error);
+    }
+  };
+
+  const selectTheme = (id: ThemeId) => {
+    const pal = resolveTheme(id);
+    if (pal.isDark) {
+      setLastDarkTheme(pal.id as DarkThemeId);
+    } else {
+      setLastLightTheme(pal.id as LightThemeId);
+    }
+    updateSettings({ theme: pal.id });
+  };
+
+  const switchThemeMode = (mode: "light" | "dark") => {
+    if (mode === "light") {
+      updateSettings({ theme: lastLightTheme });
+    } else {
+      updateSettings({ theme: lastDarkTheme });
+    }
+  };
+
+  const handlePickDownloadFolder = async () => {
+    if (!isTauri()) return;
+    const picked = await invoke<string | null>("pick_download_folder").catch(() => null);
+    if (picked) {
+      updateSettings({ save_directory: picked });
+    }
+  };
+
+  const handleResetDefaultFolder = async () => {
+    if (!isTauri()) return;
+    const defDir = await invoke<string>("get_default_download_dir").catch(() => null);
+    if (defDir) {
+      updateSettings({ save_directory: defDir });
+    }
+  };
+
+  const handleOpenFolder = async (path: string) => {
+    if (!isTauri()) return;
+    await invoke("open_in_explorer", { path }).catch(console.error);
+  };
+
+  const handleOpenDirectory = async (path: string) => {
+    if (!isTauri()) return;
+    await invoke("open_directory", { path }).catch(console.error);
+  };
+
+  const startDownloadImmediate = async (
+    item: CapturedDownload,
+    conns: number,
+    duplicateAction?: "rename" | "overwrite"
+  ) => {
+    if (!isTauri()) return;
+    try {
+      const created = await invoke<DownloadItem>("add_download", {
+        url: item.url,
+        connections: conns,
+        filename: item.filename || null,
+        referrer: item.referrer ?? null,
+        userAgent: item.user_agent ?? null,
+        cookies: item.cookies ?? null,
+        knownSize: item.file_size ?? null,
+        duplicateAction: duplicateAction ?? null,
+      });
+      setSelectedIds([created.id]); setLastClickedId(created.id);
+    } catch (err) {
+      console.error("Failed to add download:", err);
+    }
+  };
+
+  const enqueueOrCheckDuplicate = async (
+    item: CapturedDownload,
+    conns: number,
+    skipPromptIfBatch = false
+  ) => {
+    if (!isTauri()) return;
+    const dup = await invoke<DuplicateInfo | null>("check_duplicate", {
+      url: item.url,
+      filename: item.filename || null,
+    }).catch(() => null);
+
+    if (dup) {
+      if (skipPromptIfBatch) {
+        // In "Download All" batch mode, auto-resume paused duplicates or rename completed ones
+        if (dup.existing_id && (dup.existing_status === "paused" || dup.existing_status === "error")) {
+          await invoke("resume_with_refresh", {
+            id: dup.existing_id,
+            url: item.url,
+            referrer: item.referrer ?? null,
+            userAgent: item.user_agent ?? null,
+            cookies: item.cookies ?? null,
+          }).catch(console.error);
+          return;
+        }
+        await startDownloadImmediate(item, conns, "rename");
+        return;
+      }
+      setDuplicatePrompt({ info: dup, pending: item, connections: conns });
+      return;
+    }
+
+    await startDownloadImmediate(item, conns);
+  };
+
+  const handleAddManualUrls = async () => {
+    const urls = newUrl
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u));
+    if (urls.length === 0) return;
+
+    const conns = settings.auto_connections ? 0 : newConnections;
+    setNewUrl("");
+    setShowAddModal(false);
+
+    const isBatch = urls.length > 1;
+    for (const u of urls) {
+      await enqueueOrCheckDuplicate({ url: u, filename: "" }, conns, isBatch);
+    }
+  };
+
+  const handleConfirmSingleCaptured = async (idx: number) => {
+    const item = capturedQueue[idx];
+    if (!item) return;
+    // Remove from modal immediately for zero-lag UX
+    setCapturedQueue((prev) => prev.filter((_, i) => i !== idx));
+    await enqueueOrCheckDuplicate(item, settings.auto_connections ? 0 : settings.default_connections, false);
+  };
+
+  const handleConfirmAllCaptured = async () => {
+    const batch = [...capturedQueue];
+    setCapturedQueue([]);
+    const isBatch = batch.length > 1;
+    for (const item of batch) {
+      await enqueueOrCheckDuplicate(item, settings.auto_connections ? 0 : settings.default_connections, isBatch);
+    }
+  };
+
+  const handleResumeAll = async () => {
+    if (!isTauri()) return;
+    await invoke("resume_all").catch(console.error);
+  };
+
+  const handleTogglePause = async (item: DownloadItem) => {
+    if (!isTauri()) return;
+    if (item.status === "downloading") {
+      await invoke("pause_download", { id: item.id }).catch(console.error);
+    } else if (item.status === "paused" || item.status === "error") {
+      await invoke("resume_download", { id: item.id }).catch(console.error);
+    }
+  };
+
+  const handleRemoveIds = async (idsToRemove: string[], deleteFiles = false) => {
+    if (idsToRemove.length === 0) return;
+
+    // Smart auto-advance: pick the next item right after the removed selection so user can click Remove repeatedly
+    const removeSet = new Set(idsToRemove);
+    const firstRemovedIdx = filteredDownloads.findIndex((d) => removeSet.has(d.id));
+    const remaining = filteredDownloads.filter((d) => !removeSet.has(d.id));
+    let nextSelected: string[] = [];
+    if (remaining.length > 0 && firstRemovedIdx >= 0) {
+      const nextIdx = Math.min(firstRemovedIdx, remaining.length - 1);
+      nextSelected = [remaining[nextIdx].id];
+    }
+
+    setSelectedIds(nextSelected);
+    setLastClickedId(nextSelected[0] ?? null);
+
+    if (isTauri()) {
+      await invoke("remove_downloads", {
+        ids: idsToRemove,
+        deleteFiles,
+      }).catch(console.error);
+    }
+  };
+
+  const handleRemoveSelected = async () => {
+    if (selectedIds.length === 0) return;
+    await handleRemoveIds(selectedIds, false);
+  };
+
+  const handleResumeSelected = async () => {
+    if (!isTauri()) return;
+    const targets = downloads.filter((d) => selectedIds.includes(d.id));
+    for (const item of targets) {
+      if (item.file_missing) {
+        await invoke("redownload_item", { id: item.id }).catch(console.error);
+      } else if (item.status === "paused" || item.status === "error") {
+        await invoke("resume_download", { id: item.id }).catch(console.error);
+      }
+    }
+  };
+
+  const handlePauseSelected = async () => {
+    if (!isTauri()) return;
+    const targets = downloads.filter(
+      (d) => selectedIds.includes(d.id) && d.status === "downloading"
+    );
+    for (const item of targets) {
+      await invoke("pause_download", { id: item.id }).catch(console.error);
+    }
+  };
+
+  const handleRedownload = async (id: string) => {
+    if (!isTauri()) return;
+    await invoke("redownload_item", { id }).catch(console.error);
+  };
+
+  const handleItemClick = (e: React.MouseEvent, item: DownloadItem) => {
+    if (e.shiftKey && lastClickedId) {
+      const idxA = filteredDownloads.findIndex((d) => d.id === lastClickedId);
+      const idxB = filteredDownloads.findIndex((d) => d.id === item.id);
+      if (idxA >= 0 && idxB >= 0) {
+        const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+        const rangeIds = filteredDownloads.slice(start, end + 1).map((d) => d.id);
+        setSelectedIds(rangeIds);
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedIds((prev) =>
+        prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+      );
+      setLastClickedId(item.id);
+      return;
+    }
+    setSelectedIds([item.id]);
+    setLastClickedId(item.id);
+  };
+
+  const handleItemContextMenu = (e: React.MouseEvent, item: DownloadItem) => {
+    e.preventDefault();
+    if (!selectedIds.includes(item.id)) {
+      setSelectedIds([item.id]);
+      setLastClickedId(item.id);
+    }
+    const menuW = 220;
+    const menuH = 220;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    setContextMenu({ x: Math.max(8, x), y: Math.max(8, y) });
+  };
+
+  const handlePauseAll = async () => {
+    if (!isTauri()) return;
+    await invoke("pause_all").catch(console.error);
+  };
+
+  const filteredDownloads = useMemo(() => {
+    return downloads.filter((d) => {
+      if (filter === "active" && d.status !== "downloading") return false;
+      if (filter === "completed" && d.status !== "completed") return false;
+      if (filter === "paused" && d.status !== "paused") return false;
+      if (
+        ["programs", "archives", "videos", "music", "documents"].includes(filter) &&
+        d.category !== filter
+      ) {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        if (!d.name.toLowerCase().includes(q) && !d.domain.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [downloads, filter, search]);
+
+  const selectedDownload = useMemo(() => {
+    const primaryId = selectedIds[selectedIds.length - 1];
+    return downloads.find((d) => d.id === primaryId) ?? filteredDownloads[0] ?? null;
+  }, [downloads, selectedIds, filteredDownloads]);
+
+  // Global keyboard shortcuts + hotkey recorder + window focus file check
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // 1. Recording a new custom hotkey inside Settings -> Hotkeys
+      if (recordingHotkey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          setRecordingHotkey(null);
+          return;
+        }
+        const combo = eventToHotkey(e);
+        if (combo) {
+          const nextHotkeys: HotkeysConfig = { ...hotkeys, [recordingHotkey]: combo };
+          updateSettings({ hotkeys: nextHotkeys });
+          setRecordingHotkey(null);
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        setContextMenu(null);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const modalOpen =
+        showAddModal ||
+        showSettingsModal ||
+        showCloseModal ||
+        Boolean(deleteConfirmIds) ||
+        Boolean(duplicatePrompt) ||
+        capturedQueue.length > 0;
+
+      if (inInput || modalOpen) return;
+
+      // Check Shift+Delete (remove_and_delete) BEFORE Delete (remove)
+      if (matchesHotkey(e, hotkeys.remove_and_delete)) {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          setDeleteConfirmIds([...selectedIds]);
+        }
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.remove)) {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          handleRemoveSelected();
+        }
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.select_all)) {
+        e.preventDefault();
+        setSelectedIds(filteredDownloads.map((d) => d.id));
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.add_url)) {
+        e.preventDefault();
+        setShowAddModal(true);
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.toggle_pause)) {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          const sel = downloads.filter((d) => selectedIds.includes(d.id));
+          const anyDownloading = sel.some((d) => d.status === "downloading");
+          if (anyDownloading) {
+            handlePauseSelected();
+          } else {
+            handleResumeSelected();
+          }
+        }
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.pause_all)) {
+        e.preventDefault();
+        handlePauseAll();
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.resume_all)) {
+        e.preventDefault();
+        handleResumeAll();
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.open_settings)) {
+        e.preventDefault();
+        setShowSettingsModal(true);
+        return;
+      }
+      if (matchesHotkey(e, hotkeys.focus_search)) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+    };
+    const onGlobalClick = () => setContextMenu(null);
+    const onFocus = () => {
+      if (isTauri()) invoke("check_missing_files").catch(() => {});
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("click", onGlobalClick);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("click", onGlobalClick);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [
+    recordingHotkey,
+    hotkeys,
+    selectedIds,
+    downloads,
+    filteredDownloads,
+    showAddModal,
+    showSettingsModal,
+    showCloseModal,
+    deleteConfirmIds,
+    duplicatePrompt,
+    capturedQueue.length,
+  ]);
+
+  const totalSpeed = useMemo(
+    () => downloads.reduce((acc, d) => acc + (d.status === "downloading" ? d.speed : 0), 0),
+    [downloads]
+  );
+
+  const totalActiveConns = useMemo(
+    () =>
+      downloads.reduce(
+        (acc, d) =>
+          acc + (d.status === "downloading" ? d.segments.filter((s) => s.active).length : 0),
+        0
+      ),
+    [downloads]
+  );
+
+  const counts = useMemo(
+    () => ({
+      all: downloads.length,
+      active: downloads.filter((d) => d.status === "downloading").length,
+      completed: downloads.filter((d) => d.status === "completed").length,
+      paused: downloads.filter((d) => d.status === "paused").length,
+      programs: downloads.filter((d) => d.category === "programs").length,
+      archives: downloads.filter((d) => d.category === "archives").length,
+      videos: downloads.filter((d) => d.category === "videos").length,
+      music: downloads.filter((d) => d.category === "music").length,
+      documents: downloads.filter((d) => d.category === "documents").length,
+    }),
+    [downloads]
+  );
+
+  const getCategoryIcon = (cat: DownloadCategory) => {
+    switch (cat) {
+      case "programs":
+        return <Cpu size={16} className="text-sky-500" />;
+      case "archives":
+        return <FileArchive size={16} className="text-amber-500" />;
+      case "videos":
+        return <Film size={16} className="text-purple-500" />;
+      case "music":
+        return <Music size={16} className="text-pink-500" />;
+      case "documents":
+        return <FileText size={16} className="text-emerald-500" />;
+      default:
+        return <File size={16} className="text-slate-400" />;
+    }
+  };
+
+  const winMinimize = () => isTauri() && getCurrentWindow().minimize();
+  const winMaximize = () => isTauri() && getCurrentWindow().toggleMaximize();
+  const handleRefreshExtStatus = async () => {
+    setIsRefreshingExt(true);
+    if (isTauri()) {
+      const ok = await invoke<boolean>("refresh_extension_status").catch(() => false);
+      setExtConnected(ok);
+    }
+    setTimeout(() => setIsRefreshingExt(false), 350);
+  };
+
+  const executeCloseChoice = async (action: "tray" | "quit") => {
+    if (rememberCloseChoice) {
+      await updateSettings({ close_action: action });
+    }
+    setShowCloseModal(false);
+    setRememberCloseChoice(false);
+    if (!isTauri()) return;
+    if (action === "tray") {
+      await invoke("hide_to_tray").catch(console.error);
+    } else {
+      await invoke("quit_app").catch(console.error);
+    }
+  };
+
+  const winClose = () => {
+    if (settings.close_action === "tray") {
+      if (isTauri()) invoke("hide_to_tray").catch(console.error);
+      return;
+    }
+    if (settings.close_action === "quit") {
+      if (isTauri()) invoke("quit_app").catch(console.error);
+      return;
+    }
+    setRememberCloseChoice(false);
+    setShowCloseModal(true);
+  };
+
+  const cssVars = {
+    "--sb-thumb": theme.scrollThumb,
+    "--sb-thumb-hover": theme.scrollThumbHover,
+  } as React.CSSProperties;
+
+  const currentModeThemes = theme.isDark
+    ? Object.values(DARK_THEMES)
+    : Object.values(LIGHT_THEMES);
+
+  return (
+    <div
+      dir={isRtl ? "rtl" : "ltr"}
+      style={{ ...cssVars, backgroundColor: theme.windowBg, color: theme.textPrimary }}
+      className="h-screen w-screen flex flex-col overflow-hidden text-[13px]"
+    >
+      {/* TITLE BAR */}
+      <div
+        data-tauri-drag-region
+        style={{ backgroundColor: theme.titlebarBg, borderColor: theme.border }}
+        className="h-10 shrink-0 flex items-center justify-between pl-3.5 pr-1 border-b"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-2 pointer-events-none">
+          <img
+            src={voltIcon}
+            alt="VoltDM"
+            className="w-6 h-6 rounded-md shadow-sm"
+          />
+          <span className="font-semibold tracking-tight text-[13.5px]">VoltDM</span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {/* Extension status dot with tooltip */}
+          <div
+            className="relative"
+            onMouseEnter={() => setShowExtTooltip(true)}
+            onMouseLeave={() => setShowExtTooltip(false)}
+          >
+            <div
+              style={{
+                backgroundColor: extConnected
+                  ? "rgba(16, 185, 129, 0.14)"
+                  : "rgba(239, 68, 68, 0.14)",
+                borderColor: extConnected
+                  ? "rgba(16, 185, 129, 0.35)"
+                  : "rgba(239, 68, 68, 0.35)",
+              }}
+              className="w-7 h-7 rounded-md border flex items-center justify-center cursor-default mr-1.5"
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  extConnected ? "bg-emerald-500" : "bg-red-500"
+                }`}
+              />
+            </div>
+
+            {showExtTooltip && (
+              <div className="absolute right-0 top-7 pt-2 z-50">
+                <div
+                  style={{
+                    backgroundColor: theme.modalBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-64 p-2.5 rounded-lg border shadow-xl text-xs"
+                >
+                  <div className="font-semibold flex items-center justify-between gap-2 mb-1">
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          extConnected ? "bg-emerald-500" : "bg-red-500"
+                        }`}
+                      />
+                      {extConnected ? t.extConnectedTitle : t.extDisconnectedTitle}
+                    </span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRefreshExtStatus();
+                      }}
+                      style={{
+                        backgroundColor: theme.btnSecondaryBg,
+                        borderColor: theme.border,
+                        color: theme.textPrimary,
+                      }}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-medium hover:opacity-90"
+                      title={t.refreshStatus}
+                    >
+                      <RefreshCw size={11} className={isRefreshingExt ? "animate-spin" : ""} />
+                      {t.refreshStatus}
+                    </button>
+                  </div>
+                  <p style={{ color: theme.textSecondary }} className="leading-relaxed">
+                    {extConnected ? t.extConnectedDesc : t.extDisconnectedDesc}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Windows 11 Caption Controls */}
+          <button
+            onClick={winMinimize}
+            className="w-10 h-8 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
+            title="Minimize"
+          >
+            <Minus size={14} />
+          </button>
+          <button
+            onClick={winMaximize}
+            className="w-10 h-8 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
+            title="Maximize"
+          >
+            <Square size={12} />
+          </button>
+          <button
+            onClick={winClose}
+            className="w-10 h-8 flex items-center justify-center rounded hover:bg-red-600 hover:text-white"
+            title="Close"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN BODY */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* LEFT SIDEBAR */}
+        <aside
+          style={{ backgroundColor: theme.sidebarBg, borderColor: theme.border }}
+          className="w-56 shrink-0 border-r flex flex-col justify-between p-2.5"
+        >
+          <div className="flex flex-col gap-3 overflow-y-auto flux-scroll">
+            {/* Search Box above DOWNLOADS */}
+            <div className="relative">
+              <Search
+                size={14}
+                style={{ color: theme.textMuted }}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t.searchPlaceholder}
+                style={{
+                  backgroundColor: theme.inputBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-md border text-xs outline-none focus:ring-1"
+              />
+            </div>
+
+            {/* Downloads Filters */}
+            <div>
+              <div
+                style={{ color: theme.textMuted }}
+                className="px-2 mb-1 text-[10.5px] font-semibold tracking-wider"
+              >
+                {t.downloadsHeader}
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {[
+                  { id: "all", label: t.all, icon: Download, count: counts.all },
+                  { id: "active", label: t.active, icon: Activity, count: counts.active },
+                  { id: "completed", label: t.completed, icon: CheckCircle2, count: counts.completed },
+                  { id: "paused", label: t.paused, icon: Clock, count: counts.paused },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const active = filter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setFilter(item.id)}
+                      style={{
+                        backgroundColor: active ? theme.accentSoft : "transparent",
+                        color: active ? theme.accentText : theme.textPrimary,
+                      }}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon size={14} />
+                        {item.label}
+                      </span>
+                      <span
+                        style={{ color: active ? theme.accentText : theme.textMuted }}
+                        className="text-[11px] font-mono"
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Categories (including Music) */}
+            <div>
+              <div
+                style={{ color: theme.textMuted }}
+                className="px-2 mb-1 text-[10.5px] font-semibold tracking-wider"
+              >
+                {t.categoriesHeader}
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {[
+                  { id: "programs", label: t.programs, count: counts.programs },
+                  { id: "archives", label: t.archives, count: counts.archives },
+                  { id: "videos", label: t.videos, count: counts.videos },
+                  { id: "music", label: t.music, count: counts.music },
+                  { id: "documents", label: t.documents, count: counts.documents },
+                ].map((cat) => {
+                  const active = filter === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      onClick={() => setFilter(cat.id)}
+                      style={{
+                        backgroundColor: active ? theme.accentSoft : "transparent",
+                        color: active ? theme.accentText : theme.textPrimary,
+                      }}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium"
+                    >
+                      <span className="flex items-center gap-2">
+                        {getCategoryIcon(cat.id as DownloadCategory)}
+                        {cat.label}
+                      </span>
+                      <span
+                        style={{ color: active ? theme.accentText : theme.textMuted }}
+                        className="text-[11px] font-mono"
+                      >
+                        {cat.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Total Speed Card */}
+          <div
+            style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+            className="p-2.5 rounded-lg border mt-2"
+          >
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span style={{ color: theme.textMuted }}>{t.totalSpeed}</span>
+              <span className="text-emerald-500 font-mono">{totalActiveConns} TCP</span>
+            </div>
+            <div className="text-base font-bold font-mono">{formatSpeed(totalSpeed)}</div>
+          </div>
+        </aside>
+
+        {/* RIGHT WORKSPACE */}
+        <div
+          ref={workspaceRef}
+          style={{ backgroundColor: theme.mainBg }}
+          className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
+        >
+          {/* TOOLBAR */}
+          <div
+            style={{ borderColor: theme.border }}
+            className="h-12 shrink-0 px-4 border-b flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowAddModal(true)}
+                style={{ backgroundColor: theme.accent }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-white text-xs font-medium shadow-sm hover:opacity-95"
+              >
+                <Plus size={14} />
+                {t.addUrl}
+              </button>
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium"
+              >
+                <Settings size={14} />
+                {t.settings}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleRemoveSelected}
+                disabled={selectedIds.length === 0}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs disabled:opacity-40"
+              >
+                <Trash2 size={13} />
+                {selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
+              </button>
+              <button
+                onClick={handleResumeAll}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs"
+              >
+                <Play size={13} />
+                {t.resumeAll}
+              </button>
+              <button
+                onClick={handlePauseAll}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs"
+              >
+                <Pause size={13} />
+                {t.pauseAll}
+              </button>
+            </div>
+          </div>
+
+          {/* DOWNLOAD LIST */}
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setSelectedIds([]);
+              }
+            }}
+            className="flex-1 min-h-0 overflow-y-auto flux-scroll p-3 flex flex-col gap-2"
+          >
+            {filteredDownloads.length === 0 ? (
+              <div
+                style={{ color: theme.textMuted }}
+                className="flex-1 flex flex-col items-center justify-center gap-2 text-xs"
+              >
+                <Download size={28} className="opacity-30" />
+                <span>{t.noDownloads}</span>
+              </div>
+            ) : (
+              filteredDownloads.map((item) => {
+                const isSelected = selectedIds.includes(item.id);
+                const isMissing = Boolean(item.file_missing && item.status === "completed");
+                const pct =
+                  item.total_size > 0
+                    ? Math.min(100, (item.downloaded / item.total_size) * 100)
+                    : item.status === "completed"
+                    ? 100
+                    : 0;
+
+                const statusBadge = isMissing
+                  ? { bg: "rgba(239,68,68,0.15)", color: "#ef4444", label: t.statusFileDeleted }
+                  : item.status === "completed"
+                  ? { bg: "rgba(16,185,129,0.15)", color: "#10b981", label: t.statusCompleted }
+                  : item.status === "downloading"
+                  ? { bg: theme.accentSoft, color: theme.accentText, label: t.statusDownloading }
+                  : item.status === "paused"
+                  ? { bg: "rgba(245,158,11,0.15)", color: "#d97706", label: t.statusPaused }
+                  : { bg: "rgba(239,68,68,0.15)", color: "#ef4444", label: t.statusError };
+
+                return (
+                  <div
+                    key={item.id}
+                    onClick={(e) => handleItemClick(e, item)}
+                    onContextMenu={(e) => handleItemContextMenu(e, item)}
+                    style={{
+                      backgroundColor: isSelected ? theme.cardSelected : theme.cardBg,
+                      borderColor: isSelected ? theme.accent : theme.border,
+                    }}
+                    className={`p-3 rounded-lg border cursor-pointer flex items-center gap-3 ${
+                      isMissing ? "opacity-75" : ""
+                    }`}
+                  >
+                    <div
+                      style={{ backgroundColor: theme.panelBg, borderColor: theme.border }}
+                      className="w-9 h-9 rounded-md border flex items-center justify-center shrink-0"
+                    >
+                      {getCategoryIcon(item.category)}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-semibold truncate text-[13px]">{item.name}</span>
+                          <span
+                            style={{ backgroundColor: statusBadge.bg, color: statusBadge.color }}
+                            className="px-1.5 py-0.5 rounded text-[10.5px] font-medium shrink-0"
+                          >
+                            {statusBadge.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs font-mono shrink-0">
+                          {item.status === "downloading" && (
+                            <span style={{ color: theme.accentText }}>
+                              {formatSpeed(item.speed)}
+                            </span>
+                          )}
+                          <span style={{ color: theme.textSecondary }}>{pct.toFixed(1)}%</span>
+                        </div>
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div
+                        style={{ backgroundColor: theme.trackBg }}
+                        className="h-1.5 w-full rounded-full overflow-hidden mb-1.5"
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: isMissing
+                              ? "#ef4444"
+                              : item.status === "completed"
+                              ? "#10b981"
+                              : item.status === "paused"
+                              ? "#f59e0b"
+                              : theme.accent,
+                          }}
+                          className="h-full rounded-full"
+                        />
+                      </div>
+
+                      <div
+                        style={{ color: theme.textMuted }}
+                        className="flex items-center justify-between text-[11px]"
+                      >
+                        <span className="truncate">{item.domain}</span>
+                        <span className="font-mono shrink-0">
+                          {formatBytes(item.downloaded)} /{" "}
+                          {item.total_size > 0 ? formatBytes(item.total_size) : "?"}
+                          {item.status === "downloading" &&
+                            ` • ETA ${formatEta(item.total_size - item.downloaded, item.speed)}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isMissing) {
+                          handleRedownload(item.id);
+                        } else if (item.status === "completed") {
+                          handleOpenFolder(item.save_path);
+                        } else {
+                          handleTogglePause(item);
+                        }
+                      }}
+                      style={{
+                        backgroundColor: theme.btnSecondaryBg,
+                        borderColor: theme.border,
+                        color: isMissing ? "#ef4444" : theme.textPrimary,
+                      }}
+                      className="w-8 h-8 rounded-md border flex items-center justify-center shrink-0"
+                      title={
+                        isMissing
+                          ? t.redownload
+                          : item.status === "completed"
+                          ? t.openFolder
+                          : item.status === "downloading"
+                          ? t.pause
+                          : t.resume
+                      }
+                    >
+                      {isMissing ? (
+                        <RotateCcw size={14} />
+                      ) : item.status === "completed" ? (
+                        <FolderOpen size={14} />
+                      ) : item.status === "downloading" ? (
+                        <Pause size={14} />
+                      ) : (
+                        <Play size={14} />
+                      )}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* COMPACT NEUTRAL SPLITTER (5px, no color change, no animation) */}
+          <div
+            onMouseDown={() => {
+              isDraggingRef.current = true;
+              document.body.style.cursor = "row-resize";
+            }}
+            onDoubleClick={() => setInspectorHeight((h) => (h > 0 ? 0 : 250))}
+            style={{ backgroundColor: theme.splitterBg }}
+            className="h-[5px] shrink-0 cursor-row-resize flex items-center justify-center select-none"
+          >
+            <div
+              style={{ backgroundColor: theme.splitterGrip }}
+              className="w-8 h-[2px] rounded-full"
+            />
+          </div>
+
+          {/* BOTTOM INSPECTOR PANEL */}
+          {inspectorHeight > 0 && selectedDownload && (
+            <div
+              style={{
+                height: `${inspectorHeight}px`,
+                backgroundColor: theme.panelBg,
+              }}
+              className="shrink-0 flex flex-col overflow-hidden"
+            >
+              {/* Inspector Header */}
+              <div
+                style={{ borderColor: theme.border }}
+                className="h-9 shrink-0 px-3 border-b flex items-center justify-between"
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setInspectorTab("segments")}
+                    style={{
+                      backgroundColor:
+                        inspectorTab === "segments" ? theme.btnSecondaryBg : "transparent",
+                      color:
+                        inspectorTab === "segments" ? theme.textPrimary : theme.textSecondary,
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium"
+                  >
+                    <Layers size={13} />
+                    {t.segmentsTab} ({selectedDownload.segments.length} {t.blocks})
+                  </button>
+                  <button
+                    onClick={() => setInspectorTab("details")}
+                    style={{
+                      backgroundColor:
+                        inspectorTab === "details" ? theme.btnSecondaryBg : "transparent",
+                      color:
+                        inspectorTab === "details" ? theme.textPrimary : theme.textSecondary,
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium"
+                  >
+                    <Info size={13} />
+                    {t.detailsTab}
+                  </button>
+                </div>
+
+                <div style={{ color: theme.textMuted }} className="text-[11px] truncate max-w-xs">
+                  {t.inspecting}{" "}
+                  <strong style={{ color: theme.textPrimary }}>{selectedDownload.name}</strong>
+                </div>
+              </div>
+
+              {/* Inspector Content */}
+              {inspectorTab === "segments" ? (
+                <div className="flex-1 min-h-0 p-3 flex flex-col gap-2.5 overflow-hidden">
+                  <div className="shrink-0">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <span style={{ color: theme.textSecondary }}>{t.segmentMapTitle}</span>
+                      <span style={{ color: theme.textMuted }} className="font-mono">
+                        {selectedDownload.segments.filter((s) => s.active).length} {t.activeOf}{" "}
+                        {selectedDownload.segments.length} {t.segmentsWord}
+                      </span>
+                    </div>
+                    <div className="flex gap-1 h-2.5">
+                      {selectedDownload.segments.map((seg) => {
+                        const segLen = Math.max(1, seg.end - seg.start + 1);
+                        const segPct = seg.done
+                          ? 100
+                          : Math.min(100, ((seg.current - seg.start) / segLen) * 100);
+                        return (
+                          <div
+                            key={seg.id}
+                            style={{ backgroundColor: theme.trackBg }}
+                            className="flex-1 rounded-sm overflow-hidden"
+                            title={`#${seg.id}: ${segPct.toFixed(0)}%`}
+                          >
+                            <div
+                              style={{
+                                width: `${segPct}%`,
+                                backgroundColor: seg.done ? "#10b981" : theme.accent,
+                              }}
+                              className="h-full"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-h-0 grid grid-cols-12 gap-3 overflow-hidden">
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="col-span-7 rounded-md border flex flex-col min-h-0 overflow-hidden"
+                    >
+                      <div
+                        style={{ borderColor: theme.border, color: theme.textMuted }}
+                        className="px-2.5 py-1.5 border-b text-[11px] flex justify-between shrink-0"
+                      >
+                        <span>{t.parallelConnections}</span>
+                        <span>{t.byteRangeSpeed}</span>
+                      </div>
+                      <div className="flex-1 overflow-y-auto flux-scroll p-1.5 flex flex-col gap-1 font-mono text-[11px]">
+                        {selectedDownload.segments.map((seg) => {
+                          const segLen = Math.max(1, seg.end - seg.start + 1);
+                          const segPct = seg.done
+                            ? 100
+                            : Math.min(100, ((seg.current - seg.start) / segLen) * 100);
+                          return (
+                            <div
+                              key={seg.id}
+                              className="flex items-center justify-between px-1.5 py-0.5 rounded"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    seg.done
+                                      ? "bg-emerald-500"
+                                      : seg.active
+                                      ? "bg-sky-500"
+                                      : "bg-slate-400"
+                                  }`}
+                                />
+                                Seg #{seg.id}
+                              </span>
+                              <span style={{ color: theme.textMuted }}>
+                                {formatBytes(seg.start)}–{formatBytes(seg.end)}
+                              </span>
+                              <span>
+                                {seg.done ? "100%" : `${segPct.toFixed(0)}% (${formatSpeed(seg.speed)})`}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{ backgroundColor: theme.logBg, borderColor: theme.border }}
+                      className="col-span-5 rounded-md border flex flex-col min-h-0 overflow-hidden"
+                    >
+                      <div
+                        style={{ borderColor: theme.border, color: theme.textMuted }}
+                        className="px-2.5 py-1.5 border-b text-[10.5px] font-semibold tracking-wider shrink-0"
+                      >
+                        {t.rustEngineLog}
+                      </div>
+                      <div className="flex-1 overflow-y-auto flux-scroll p-2 font-mono text-[11px] flex flex-col gap-1">
+                        {selectedDownload.logs.map((l, idx) => (
+                          <div key={idx} className="leading-snug">
+                            <span style={{ color: theme.accentText }}>[{l.time}]</span>{" "}
+                            <span style={{ color: theme.textSecondary }}>{l.msg}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 overflow-y-auto flux-scroll p-3 grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
+                      {t.urlLabel}
+                    </div>
+                    <div className="font-mono break-all">{selectedDownload.url}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
+                      {t.savePathLabel}
+                    </div>
+                    <div className="font-mono break-all">{selectedDownload.save_path}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
+                      {t.rangeSupport}
+                    </div>
+                    <div>
+                      {selectedDownload.supports_range ? t.yesDynamic : t.noSingle}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
+                      {t.etagLabel}
+                    </div>
+                    <div className="font-mono">{selectedDownload.etag ?? "N/A"}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ADD URL MODAL */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+            className="w-[460px] rounded-xl border shadow-2xl overflow-hidden"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-b flex items-center justify-between"
+            >
+              <span className="font-semibold text-sm">{t.addModalTitle}</span>
+              <button onClick={() => setShowAddModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-4 flex flex-col gap-3">
+              <div>
+                <label style={{ color: theme.textSecondary }} className="block text-xs mb-1">
+                  {t.urlsInputLabel}
+                </label>
+                <textarea
+                  rows={3}
+                  value={newUrl}
+                  onChange={(e) => setNewUrl(e.target.value)}
+                  placeholder={"https://example.com/file1.zip\nhttps://example.com/file2.iso"}
+                  style={{
+                    backgroundColor: theme.inputBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-full px-3 py-2 rounded-md border text-xs font-mono outline-none resize-none flux-scroll"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label style={{ color: theme.textSecondary }} className="block text-xs mb-1">
+                  {t.connectionsLabel}: <strong>{newConnections}</strong>
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={32}
+                  value={newConnections}
+                  onChange={(e) => setNewConnections(Number(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+            </div>
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-t flex justify-end gap-2"
+            >
+              <button
+                onClick={() => setShowAddModal(false)}
+                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
+                className="px-3.5 py-1.5 rounded-md border text-xs"
+              >
+                {t.cancel}
+              </button>
+              <button
+                onClick={handleAddManualUrls}
+                style={{ backgroundColor: theme.accent }}
+                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
+              >
+                {t.startDownload}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SETTINGS MODAL (Fixed 680x480px) */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+            className="w-[680px] h-[480px] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="h-12 shrink-0 px-4 border-b flex items-center justify-between"
+            >
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <Settings size={16} style={{ color: theme.accentText }} />
+                {t.settingsTitle}
+              </div>
+              <button onClick={() => setShowSettingsModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 flex min-h-0 overflow-hidden">
+              {/* Fixed Sidebar (200px) - Order: Engine, Browser, Download Folder, Themes, Language */}
+              <div
+                style={{ backgroundColor: theme.modalSidebarBg, borderColor: theme.border }}
+                className="w-[200px] shrink-0 border-r p-2.5 flex flex-col gap-1"
+              >
+                {[
+                  { id: "engine", label: t.tabEngine, icon: Sliders },
+                  { id: "browser", label: t.tabBrowser, icon: Puzzle },
+                  { id: "folder", label: t.tabFolder, icon: Folder },
+                  { id: "hotkeys", label: t.tabHotkeys, icon: Keyboard },
+                  { id: "themes", label: t.tabThemes, icon: Palette },
+                  { id: "language", label: t.tabLanguage, icon: Globe },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const active = settingsTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setSettingsTab(tab.id as any)}
+                      style={{
+                        backgroundColor: active ? theme.accentSoft : "transparent",
+                        color: active ? theme.accentText : theme.textSecondary,
+                      }}
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium whitespace-nowrap text-left"
+                    >
+                      <Icon size={15} className="shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right Content */}
+              <div className="flex-1 overflow-y-auto flux-scroll p-5">
+                {settingsTab === "engine" && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <h3 className="font-semibold text-sm">{t.engineTitle}</h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {t.engineDesc}
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span>{t.defaultConnections}</span>
+                        <div className="flex items-center gap-3">
+                          <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(settings.auto_connections)}
+                              onChange={(e) =>
+                                updateSettings({ auto_connections: e.target.checked })
+                              }
+                            />
+                            <span className="font-medium">{t.autoLabel}</span>
+                          </label>
+                          <strong className="font-mono w-9 text-right">
+                            {settings.auto_connections ? t.autoLabel : settings.default_connections}
+                          </strong>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={32}
+                        disabled={Boolean(settings.auto_connections)}
+                        value={settings.default_connections}
+                        onChange={(e) =>
+                          updateSettings({ default_connections: Number(e.target.value) })
+                        }
+                        className={`w-full ${settings.auto_connections ? "opacity-40 cursor-not-allowed" : ""}`}
+                      />
+                      {settings.auto_connections && (
+                        <div style={{ color: theme.textMuted }} className="text-[11px] mt-1">
+                          {t.autoConnHint}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs mb-1">{t.speedLimit}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={settings.speed_limit_mbps}
+                        onChange={(e) =>
+                          updateSettings({ speed_limit_mbps: Number(e.target.value) })
+                        }
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
+                      />
+                    </div>
+
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.dynamic_segmentation}
+                        onChange={(e) =>
+                          updateSettings({ dynamic_segmentation: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">{t.dynamicSegTitle}</div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          {t.dynamicSegDesc}
+                        </div>
+                      </div>
+                    </label>
+
+                    <div>
+                      <label className="block text-xs mb-1">{t.closeBehaviorLabel}</label>
+                      <select
+                        value={settings.close_action ?? "ask"}
+                        onChange={(e) =>
+                          updateSettings({
+                            close_action: e.target.value as "ask" | "tray" | "quit",
+                          })
+                        }
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
+                      >
+                        <option value="ask">{t.closeAsk}</option>
+                        <option value="tray">{t.closeTray}</option>
+                        <option value="quit">{t.closeQuit}</option>
+                      </select>
+                    </div>
+
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.start_with_windows)}
+                        onChange={(e) =>
+                          updateSettings({ start_with_windows: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">{t.startWithWindowsTitle}</div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          {t.startWithWindowsDesc}
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                )}
+
+                {settingsTab === "browser" && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <h3 className="font-semibold text-sm">{t.browserTitle}</h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {t.browserDesc}
+                      </p>
+                    </div>
+
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.auto_capture_browser}
+                        onChange={(e) =>
+                          updateSettings({ auto_capture_browser: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">{t.autoCaptureTitle}</div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          {t.autoCaptureDesc}
+                        </div>
+                      </div>
+                    </label>
+
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="p-3 rounded-lg border text-xs"
+                    >
+                      <div className="font-medium mb-1">{t.monitoredExtLabel}</div>
+                      <p style={{ color: theme.textSecondary }} className="text-[11px] leading-relaxed">
+                        {t.monitoredExtHint}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === "folder" && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <h3 className="font-semibold text-sm">{t.folderTitle}</h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {t.folderDesc}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs mb-1.5">{t.saveDirectory}</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={settings.save_directory}
+                          onChange={(e) => updateSettings({ save_directory: e.target.value })}
+                          style={{
+                            backgroundColor: theme.inputBg,
+                            borderColor: theme.border,
+                            color: theme.textPrimary,
+                          }}
+                          className="flex-1 px-3 py-1.5 rounded-md border text-xs font-mono outline-none"
+                        />
+                        <button
+                          onClick={handlePickDownloadFolder}
+                          style={{ backgroundColor: theme.accent }}
+                          className="px-3 py-1.5 rounded-md text-white text-xs font-medium shrink-0"
+                        >
+                          {t.browseFolder}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleResetDefaultFolder}
+                        style={{
+                          backgroundColor: theme.btnSecondaryBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs"
+                      >
+                        <RotateCcw size={13} />
+                        {t.resetDefaultFolder}
+                      </button>
+                      <button
+                        onClick={() => handleOpenDirectory(settings.save_directory)}
+                        style={{
+                          backgroundColor: theme.btnSecondaryBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs"
+                      >
+                        <FolderOpen size={13} />
+                        {t.openCurrentFolder}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === "hotkeys" && (
+                  <div className="flex flex-col gap-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-sm">{t.hotkeysTitle}</h3>
+                        <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                          {t.hotkeysDesc}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setRecordingHotkey(null);
+                          updateSettings({ hotkeys: { ...DEFAULT_HOTKEYS } });
+                        }}
+                        style={{
+                          backgroundColor: theme.btnSecondaryBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] shrink-0"
+                      >
+                        <RotateCcw size={12} />
+                        {t.hotkeysReset}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      {(
+                        [
+                          { key: "remove", label: t.hkRemove },
+                          { key: "remove_and_delete", label: t.hkRemoveAndDelete },
+                          { key: "select_all", label: t.hkSelectAll },
+                          { key: "add_url", label: t.hkAddUrl },
+                          { key: "toggle_pause", label: t.hkTogglePause },
+                          { key: "pause_all", label: t.hkPauseAll },
+                          { key: "resume_all", label: t.hkResumeAll },
+                          { key: "open_settings", label: t.hkOpenSettings },
+                          { key: "focus_search", label: t.hkFocusSearch },
+                        ] as { key: keyof HotkeysConfig; label: string }[]
+                      ).map((row) => {
+                        const isRec = recordingHotkey === row.key;
+                        return (
+                          <div
+                            key={row.key}
+                            style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                            className="px-3 py-2 rounded-lg border flex items-center justify-between gap-2"
+                          >
+                            <span className="text-xs">{row.label}</span>
+                            <button
+                              onClick={() => setRecordingHotkey(isRec ? null : row.key)}
+                              style={{
+                                backgroundColor: isRec ? theme.accentSoft : theme.inputBg,
+                                borderColor: isRec ? theme.accent : theme.borderStrong,
+                                color: isRec ? theme.accentText : theme.textPrimary,
+                              }}
+                              className="min-w-[115px] px-2.5 py-1 rounded border text-[11px] font-mono font-medium text-center"
+                            >
+                              {isRec ? t.hotkeysPressKeys : hotkeys[row.key]}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === "themes" && (
+                  <div className="flex flex-col gap-3.5">
+                    <div>
+                      <h3 className="font-semibold text-sm">{t.themesTitle}</h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {t.themesDesc}
+                      </p>
+                    </div>
+
+                    {/* Mode Toggle Buttons: Light Mode / Dark Mode */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        onClick={() => switchThemeMode("light")}
+                        style={{
+                          backgroundColor: !theme.isDark ? theme.accentSoft : theme.cardBg,
+                          borderColor: !theme.isDark ? theme.accent : theme.border,
+                          color: !theme.isDark ? theme.accentText : theme.textPrimary,
+                        }}
+                        className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border text-xs font-semibold"
+                      >
+                        <Sun size={15} />
+                        <span>{t.lightMode}</span>
+                      </button>
+                      <button
+                        onClick={() => switchThemeMode("dark")}
+                        style={{
+                          backgroundColor: theme.isDark ? theme.accentSoft : theme.cardBg,
+                          borderColor: theme.isDark ? theme.accent : theme.border,
+                          color: theme.isDark ? theme.accentText : theme.textPrimary,
+                        }}
+                        className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border text-xs font-semibold"
+                      >
+                        <Moon size={15} />
+                        <span>{t.darkMode}</span>
+                      </button>
+                    </div>
+
+                    {/* Variations List for the Selected Mode */}
+                    <div>
+                      <div
+                        style={{ color: theme.textMuted }}
+                        className="text-[11px] font-semibold uppercase tracking-wider mb-1.5"
+                      >
+                        {t.variationsLabel} ({currentModeThemes.length})
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {currentModeThemes.map((opt) => {
+                          const selected = theme.id === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              onClick={() => selectTheme(opt.id)}
+                              style={{
+                                backgroundColor: selected ? theme.accentSoft : theme.cardBg,
+                                borderColor: selected ? theme.accent : theme.border,
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border flex items-center justify-between text-left"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                {/* Color Swatch Preview */}
+                                <div
+                                  style={{ borderColor: opt.border }}
+                                  className="flex items-center rounded overflow-hidden border h-4 w-9 shrink-0"
+                                >
+                                  <span
+                                    style={{ backgroundColor: opt.windowBg }}
+                                    className="flex-1 h-full"
+                                  />
+                                  <span
+                                    style={{ backgroundColor: opt.cardBg }}
+                                    className="flex-1 h-full"
+                                  />
+                                  <span
+                                    style={{ backgroundColor: opt.accent }}
+                                    className="flex-1 h-full"
+                                  />
+                                </div>
+                                <span className="text-xs font-medium">{opt.name}</span>
+                              </div>
+                              {selected && (
+                                <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === "language" && (
+                  <div className="flex flex-col gap-3">
+                    <div>
+                      <h3 className="font-semibold text-sm">{t.languageTitle}</h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {t.languageDesc} ({LANGUAGES.length})
+                      </p>
+                    </div>
+
+                    <div className="relative">
+                      <Search
+                        size={13}
+                        style={{ color: theme.textMuted }}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={langSearch}
+                        onChange={(e) => setLangSearch(e.target.value)}
+                        placeholder={t.searchLanguages}
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full pl-8 pr-2.5 py-1.5 rounded-md border text-xs outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {LANGUAGES.filter((lang) => {
+                        if (!langSearch.trim()) return true;
+                        const q = langSearch.toLowerCase();
+                        return (
+                          lang.name.toLowerCase().includes(q) ||
+                          lang.native.toLowerCase().includes(q) ||
+                          lang.id.toLowerCase().includes(q)
+                        );
+                      }).map((lang) => {
+                        const selected = settings.language === lang.id;
+                        return (
+                          <button
+                            key={lang.id}
+                            onClick={() => updateSettings({ language: lang.id })}
+                            style={{
+                              backgroundColor: selected ? theme.accentSoft : theme.cardBg,
+                              borderColor: selected ? theme.accent : theme.border,
+                            }}
+                            className="p-2.5 rounded-lg border text-left flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-xs truncate">{lang.native}</div>
+                              <div style={{ color: theme.textMuted }} className="text-[11px] truncate">
+                                {lang.name}
+                              </div>
+                            </div>
+                            {selected && (
+                              <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              style={{ borderColor: theme.border }}
+              className="h-12 shrink-0 px-4 border-t flex items-center justify-end"
+            >
+              <button
+                onClick={() => setShowSettingsModal(false)}
+                style={{ backgroundColor: theme.accent }}
+                className="px-4 py-1.5 rounded-md text-white text-xs font-medium"
+              >
+                {t.done}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BROWSER CAPTURE QUEUE MODAL */}
+      {capturedQueue.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+            className="w-[500px] max-h-[80vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-b flex items-center justify-between shrink-0"
+            >
+              <div>
+                <div className="font-semibold text-sm flex items-center gap-2">
+                  <Puzzle size={15} className="text-emerald-500" />
+                  <span>
+                    {capturedQueue.length === 1 ? t.captureTitle : t.captureQueueTitle}
+                  </span>
+                  {capturedQueue.length > 1 && (
+                    <span
+                      style={{ backgroundColor: theme.accentSoft, color: theme.accentText }}
+                      className="px-2 py-0.5 rounded-full text-[11px] font-mono"
+                    >
+                      {capturedQueue.length} {t.pendingCount}
+                    </span>
+                  )}
+                </div>
+                <div style={{ color: theme.textMuted }} className="text-[11px]">
+                  {t.captureSubtitle}
+                </div>
+              </div>
+              <button onClick={() => setCapturedQueue([])}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-2.5 overflow-y-auto flux-scroll">
+              {capturedQueue.map((item, idx) => (
+                <div
+                  key={`${item.url}-${idx}`}
+                  style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                  className="p-3 rounded-lg border flex flex-col gap-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="truncate">{item.filename || "download.bin"}</strong>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span style={{ color: theme.textMuted }} className="font-mono text-[11px]">
+                        {item.file_size ? formatBytes(item.file_size) : t.unknownSize}
+                      </span>
+                      {capturedQueue.length > 1 && (
+                        <>
+                          <button
+                            onClick={() => handleConfirmSingleCaptured(idx)}
+                            style={{ backgroundColor: theme.accent }}
+                            className="px-2 py-0.5 rounded text-white text-[11px] font-medium"
+                          >
+                            {t.startDownload}
+                          </button>
+                          <button
+                            onClick={() =>
+                              setCapturedQueue((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            style={{ color: theme.textMuted }}
+                            className="p-0.5 hover:text-red-500"
+                            title={t.ignore}
+                          >
+                            <X size={13} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
+                    className="p-1.5 rounded border font-mono text-[10.5px] break-all max-h-14 overflow-y-auto flux-scroll"
+                  >
+                    {item.url}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-t flex justify-end gap-2 shrink-0"
+            >
+              <button
+                onClick={() => setCapturedQueue([])}
+                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
+                className="px-3.5 py-1.5 rounded-md border text-xs"
+              >
+                {capturedQueue.length === 1 ? t.ignore : t.ignoreAll}
+              </button>
+              <button
+                onClick={handleConfirmAllCaptured}
+                style={{ backgroundColor: theme.accent }}
+                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
+              >
+                {capturedQueue.length === 1
+                  ? t.downloadNow
+                  : `${t.downloadAll} (${capturedQueue.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DUPLICATE DOWNLOAD MODAL (IDM-STYLE) */}
+      {duplicatePrompt && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+            className="w-[460px] rounded-xl border shadow-2xl overflow-hidden"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-b flex items-center justify-between"
+            >
+              <div className="font-semibold text-sm flex items-center gap-2">
+                <AlertTriangle size={16} className="text-amber-500" />
+                {t.duplicateTitle}
+              </div>
+              <button onClick={() => setDuplicatePrompt(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-3 text-xs">
+              <p style={{ color: theme.textSecondary }}>
+                {duplicatePrompt.info.kind === "existing_download"
+                  ? t.duplicateDescExisting
+                  : t.duplicateDescDisk}
+              </p>
+
+              <div
+                style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                className="p-3 rounded-lg border flex flex-col gap-1"
+              >
+                <div className="font-semibold truncate">{duplicatePrompt.info.existing_name}</div>
+                <div style={{ color: theme.textMuted }} className="font-mono text-[11px] truncate">
+                  {duplicatePrompt.info.existing_path}
+                </div>
+                {duplicatePrompt.info.existing_status &&
+                  duplicatePrompt.info.existing_status !== "on_disk" && (
+                    <div style={{ color: theme.accentText }} className="text-[11px] font-mono">
+                      Status: {duplicatePrompt.info.existing_status} (
+                      {duplicatePrompt.info.existing_progress.toFixed(1)}%)
+                    </div>
+                  )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {duplicatePrompt.info.existing_id &&
+                  (duplicatePrompt.info.existing_status === "paused" ||
+                    duplicatePrompt.info.existing_status === "error") && (
+                    <button
+                      onClick={async () => {
+                        const dp = duplicatePrompt;
+                        setDuplicatePrompt(null);
+                        if (isTauri() && dp.info.existing_id) {
+                          await invoke("resume_with_refresh", {
+                            id: dp.info.existing_id,
+                            url: dp.pending.url,
+                            referrer: dp.pending.referrer ?? null,
+                            userAgent: dp.pending.user_agent ?? null,
+                            cookies: dp.pending.cookies ?? null,
+                          }).catch(console.error);
+                          setSelectedIds([dp.info.existing_id]); setLastClickedId(dp.info.existing_id);
+                        }
+                      }}
+                      style={{ backgroundColor: theme.accent }}
+                      className="w-full py-2 px-3 rounded-md text-white font-medium text-left flex items-center justify-between"
+                    >
+                      <span>{t.resumeExisting}</span>
+                      <Play size={14} />
+                    </button>
+                  )}
+
+                {duplicatePrompt.info.existing_status === "completed" ||
+                duplicatePrompt.info.kind === "file_on_disk" ? (
+                  <button
+                    onClick={async () => {
+                      const path = duplicatePrompt.info.existing_path;
+                      setDuplicatePrompt(null);
+                      await handleOpenFolder(path);
+                    }}
+                    style={{
+                      backgroundColor: theme.btnSecondaryBg,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    }}
+                    className="w-full py-2 px-3 rounded-md border font-medium text-left flex items-center justify-between"
+                  >
+                    <span>{t.openExisting}</span>
+                    <FolderOpen size={14} />
+                  </button>
+                ) : null}
+
+                <button
+                  onClick={async () => {
+                    const dp = duplicatePrompt;
+                    setDuplicatePrompt(null);
+                    await startDownloadImmediate(dp.pending, dp.connections, "rename");
+                  }}
+                  style={{
+                    backgroundColor: theme.btnSecondaryBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-full py-2 px-3 rounded-md border font-medium text-left truncate"
+                >
+                  {t.downloadAsNew} <strong>{duplicatePrompt.info.suggested_name}</strong>
+                </button>
+
+                <button
+                  onClick={async () => {
+                    const dp = duplicatePrompt;
+                    setDuplicatePrompt(null);
+                    await startDownloadImmediate(dp.pending, dp.connections, "overwrite");
+                  }}
+                  style={{
+                    backgroundColor: theme.btnSecondaryBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-full py-2 px-3 rounded-md border font-medium text-left"
+                >
+                  {t.overwriteRedownload}
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-t flex justify-end"
+            >
+              <button
+                onClick={() => setDuplicatePrompt(null)}
+                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
+                className="px-3.5 py-1.5 rounded-md border text-xs"
+              >
+                {t.cancel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CLOSE / MINIMIZE TO TRAY MODAL */}
+      {showCloseModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+            className="w-[430px] rounded-xl border shadow-2xl overflow-hidden"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-b flex items-center justify-between"
+            >
+              <span className="font-semibold text-sm">{t.closeDialogTitle}</span>
+              <button onClick={() => setShowCloseModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-4 flex flex-col gap-3">
+              <p style={{ color: theme.textSecondary }} className="text-xs leading-relaxed">
+                {t.closeDialogDesc}
+              </p>
+              <label className="flex items-center gap-2 cursor-pointer text-xs select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberCloseChoice}
+                  onChange={(e) => setRememberCloseChoice(e.target.checked)}
+                />
+                <span>{t.dontAskAgain}</span>
+              </label>
+            </div>
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-t flex items-center justify-end gap-2"
+            >
+              <button
+                onClick={() => executeCloseChoice("quit")}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="px-3.5 py-1.5 rounded-md border text-xs font-medium"
+              >
+                {t.quitVoltDM}
+              </button>
+              <button
+                onClick={() => executeCloseChoice("tray")}
+                style={{ backgroundColor: theme.accent }}
+                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
+              >
+                {t.minimizeToTray}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RIGHT-CLICK CONTEXT MENU */}
+      {contextMenu && selectedIds.length > 0 && (() => {
+        const selItems = downloads.filter((d) => selectedIds.includes(d.id));
+        const hasPausedOrErr = selItems.some((d) => d.status === "paused" || d.status === "error");
+        const hasMissing = selItems.some((d) => d.file_missing && d.status === "completed");
+        const hasDownloading = selItems.some((d) => d.status === "downloading");
+        const singleCompletedValid =
+          selItems.length === 1 && selItems[0].status === "completed" && !selItems[0].file_missing;
+
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: `${contextMenu.x}px`,
+              top: `${contextMenu.y}px`,
+              backgroundColor: theme.modalBg,
+              borderColor: theme.borderStrong,
+              color: theme.textPrimary,
+            }}
+            className="fixed z-50 w-56 py-1.5 rounded-lg border shadow-2xl text-xs flex flex-col"
+          >
+            {selectedIds.length > 1 && (
+              <div
+                style={{ color: theme.textMuted, borderColor: theme.border }}
+                className="px-3 py-1 mb-1 border-b text-[11px] font-medium"
+              >
+                {selectedIds.length} {t.selectedCount}
+              </div>
+            )}
+
+            {(hasPausedOrErr || hasMissing) && (
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  handleResumeSelected();
+                }}
+                className="px-3 py-1.5 text-left flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                {hasMissing && !hasPausedOrErr ? <RotateCcw size={13} /> : <Play size={13} />}
+                <span>
+                  {hasMissing && !hasPausedOrErr ? t.ctxRedownloadSelected : t.ctxResumeSelected}
+                </span>
+              </button>
+            )}
+
+            {hasDownloading && (
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  handlePauseSelected();
+                }}
+                className="px-3 py-1.5 text-left flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <Pause size={13} />
+                <span>{t.ctxPauseSelected}</span>
+              </button>
+            )}
+
+            {singleCompletedValid && (
+              <button
+                onClick={() => {
+                  const path = selItems[0].save_path;
+                  setContextMenu(null);
+                  handleOpenFolder(path);
+                }}
+                className="px-3 py-1.5 text-left flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <FolderOpen size={13} />
+                <span>{t.openFolder}</span>
+              </button>
+            )}
+
+            <div style={{ backgroundColor: theme.border }} className="h-[1px] my-1" />
+
+            <button
+              onClick={() => {
+                const ids = [...selectedIds];
+                setContextMenu(null);
+                handleRemoveIds(ids, false);
+              }}
+              className="px-3 py-1.5 text-left flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <Trash2 size={13} />
+              <span className="flex-1">{t.ctxRemoveSelected}</span>
+              <span style={{ color: theme.textMuted }} className="text-[10px] font-mono">{hotkeys.remove}</span>
+            </button>
+
+            <button
+              onClick={() => {
+                const ids = [...selectedIds];
+                setContextMenu(null);
+                setDeleteConfirmIds(ids);
+              }}
+              className="px-3 py-1.5 text-left flex items-center gap-2 text-red-500 hover:bg-red-500/10"
+            >
+              <Trash2 size={13} />
+              <span className="flex-1">{t.ctxRemoveAndDelete}</span>
+              <span className="text-[10px] font-mono opacity-75">{hotkeys.remove_and_delete}</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* CONFIRM PERMANENT FILE DELETION MODAL */}
+      {deleteConfirmIds && deleteConfirmIds.length > 0 && (() => {
+        const targets = downloads.filter((d) => deleteConfirmIds.includes(d.id));
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+            <div
+              style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
+              className="w-[440px] rounded-xl border shadow-2xl overflow-hidden"
+            >
+              <div
+                style={{ borderColor: theme.border }}
+                className="px-4 py-3 border-b flex items-center justify-between"
+              >
+                <div className="font-semibold text-sm flex items-center gap-2 text-red-500">
+                  <AlertTriangle size={16} />
+                  {t.deleteFilesTitle}
+                </div>
+                <button onClick={() => setDeleteConfirmIds(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-4 flex flex-col gap-3 text-xs">
+                <p style={{ color: theme.textSecondary }} className="leading-relaxed">
+                  {t.deleteFilesDesc}
+                </p>
+                <div
+                  style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                  className="p-2.5 rounded-lg border flex flex-col gap-1 max-h-32 overflow-y-auto flux-scroll font-mono text-[11px]"
+                >
+                  {targets.slice(0, 6).map((item) => (
+                    <div key={item.id} className="truncate">
+                      • {item.name}
+                    </div>
+                  ))}
+                  {targets.length > 6 && (
+                    <div style={{ color: theme.textMuted }}>
+                      +{targets.length - 6} more...
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div
+                style={{ borderColor: theme.border }}
+                className="px-4 py-3 border-t flex justify-end gap-2"
+              >
+                <button
+                  onClick={() => setDeleteConfirmIds(null)}
+                  style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
+                  className="px-3.5 py-1.5 rounded-md border text-xs"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  onClick={async () => {
+                    const ids = [...deleteConfirmIds];
+                    setDeleteConfirmIds(null);
+                    await handleRemoveIds(ids, true);
+                  }}
+                  className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+                >
+                  {t.deletePermanently}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
