@@ -103,7 +103,7 @@ export const MediaDownloadModal: React.FC<MediaDownloadModalProps> = ({
             </button>
             <button
               onClick={() => onStart(media.url, preset, media.title)}
-              style={{ backgroundColor: theme.accent, color: "#fff" }}
+              style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
               className="px-4 py-1.5 rounded-md text-xs font-semibold"
             >
               Start Download

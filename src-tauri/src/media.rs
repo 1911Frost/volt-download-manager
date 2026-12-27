@@ -205,6 +205,8 @@ pub fn start_media_download(
 
         let mut cmd = Command::new(&yt_dlp);
         cmd.arg("--newline")
+            .arg("--progress")
+            .arg("--no-simulate")
             .arg("--no-playlist")
             .arg("--no-warnings")
             .arg("--print")
@@ -301,6 +303,19 @@ pub fn start_media_download(
             return;
         };
 
+        let stderr_handle = child.stderr.take().map(|stderr| {
+            tauri::async_runtime::spawn(async move {
+                let mut err_lines = Vec::new();
+                let mut reader = BufReader::new(stderr).lines();
+                while let Ok(Some(l)) = reader.next_line().await {
+                    if !l.trim().is_empty() {
+                        err_lines.push(l);
+                    }
+                }
+                err_lines
+            })
+        });
+
         let mut final_dest: Option<String> = None;
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
@@ -373,12 +388,15 @@ pub fn start_media_download(
                 manager.emit_state(&app);
             }
             _ => {
-                mark_media_failed(
-                    &manager,
-                    &app,
-                    &item_id,
-                    "yt-dlp exited with an error. Make sure the URL is supported.",
-                );
+                let err_detail = if let Some(h) = stderr_handle {
+                    h.await
+                        .ok()
+                        .and_then(|lines| lines.into_iter().last())
+                        .unwrap_or_else(|| "yt-dlp exited with an error.".into())
+                } else {
+                    "yt-dlp exited with an error.".into()
+                };
+                mark_media_failed(&manager, &app, &item_id, &err_detail);
             }
         }
     });
