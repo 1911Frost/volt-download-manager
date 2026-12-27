@@ -18,6 +18,10 @@ import {
   FileText as PhFileText,
   FileDashed as PhFileDashed,
   HardDrive as PhHardDrive,
+  Gauge as PhGauge,
+  CaretDown as PhCaretDown,
+  Copy as PhCopy,
+  Check as PhCheck,
 } from "@phosphor-icons/react";
 import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
@@ -160,9 +164,10 @@ export default function App() {
     "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
   const [appVersion, setAppVersion] = useState("1.3.0");
-  const [globalSpeedHistory, setGlobalSpeedHistory] = useState<number[]>(() => Array(36).fill(0));
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [diskFreeBytes, setDiskFreeBytes] = useState<number | null>(null);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [copiedField, setCopiedField] = useState<"url" | "path" | null>(null);
   const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeysConfig | null>(null);
   const [langSearch, setLangSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -734,13 +739,12 @@ export default function App() {
     [downloads]
   );
 
-  // Track global speed history & peak for the Total Speed visualizer
+  // Track peak speed for the Total Speed visualizer
   useEffect(() => {
-    setGlobalSpeedHistory((prev) => [...prev.slice(1), totalSpeed]);
     if (totalSpeed > peakSpeed) {
       setPeakSpeed(totalSpeed);
     }
-  }, [totalSpeed]);
+  }, [totalSpeed, peakSpeed]);
 
   // Poll free disk space for the configured download directory
   useEffect(() => {
@@ -1078,12 +1082,11 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom Total Speed Card (with live sparkline graph, Limit & Peak) */}
+          {/* Bottom Total Speed Card (60fps smooth Bézier visualizer) */}
           <TotalSpeedCard
             title={t.totalSpeed}
             speed={totalSpeed}
             peakSpeed={peakSpeed}
-            history={globalSpeedHistory}
             speedLimitMbps={settings.speed_limit_mbps}
             theme={theme}
           />
@@ -1110,34 +1113,6 @@ export default function App() {
                 {t.addUrl}
               </button>
               <button
-                onClick={() => setShowSettingsModal(true)}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium"
-              >
-                <Settings size={14} />
-                {t.settings}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleRemoveSelected}
-                disabled={selectedIds.length === 0}
-                style={{
-                  backgroundColor: theme.btnSecondaryBg,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs disabled:opacity-40"
-              >
-                <Trash2 size={13} />
-                {selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
-              </button>
-              <button
                 onClick={handleResumeAll}
                 style={{
                   backgroundColor: theme.btnSecondaryBg,
@@ -1160,6 +1135,35 @@ export default function App() {
               >
                 <Pause size={13} />
                 {t.pauseAll}
+              </button>
+              <button
+                onClick={handleRemoveSelected}
+                disabled={selectedIds.length === 0}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs disabled:opacity-40"
+              >
+                <Trash2 size={13} />
+                {selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                title={t.settings}
+                aria-label={t.settings}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+              >
+                <Settings size={15} />
               </button>
             </div>
           </div>
@@ -1239,14 +1243,15 @@ export default function App() {
             />
           </div>
 
-          {/* BOTTOM INSPECTOR PANEL */}
-          {inspectorHeight > 0 && selectedDownload && (
+          {/* BOTTOM INSPECTOR PANEL (smooth collapse/expand) */}
+          {selectedDownload && (
             <div
               style={{
-                height: `${inspectorHeight}px`,
+                height: inspectorCollapsed || inspectorHeight <= 0 ? "0px" : `${inspectorHeight}px`,
+                opacity: inspectorCollapsed || inspectorHeight <= 0 ? 0 : 1,
                 backgroundColor: theme.panelBg,
               }}
-              className="shrink-0 flex flex-col overflow-hidden"
+              className="shrink-0 flex flex-col overflow-hidden transition-[height,opacity] duration-200 ease-out"
             >
               {/* Inspector Header */}
               <div
@@ -1398,36 +1403,97 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto flux-scroll p-3 grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
-                      {t.urlLabel}
-                    </div>
-                    <div className="font-mono break-all">{selectedDownload.url}</div>
+                <div className="flex-1 overflow-y-auto flux-scroll p-3 flex flex-col gap-2.5 text-xs">
+                  {/* Compact Metadata Summary Strip */}
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      { label: "Domínio", value: selectedDownload.domain },
+                      {
+                        label: "Tamanho",
+                        value:
+                          selectedDownload.total_size > 0
+                            ? `${formatBytes(selectedDownload.downloaded)} / ${formatBytes(selectedDownload.total_size)}`
+                            : formatBytes(selectedDownload.downloaded),
+                      },
+                      {
+                        label: t.rangeSupport,
+                        value: selectedDownload.supports_range ? "HTTP Range" : "Single Stream",
+                      },
+                      { label: t.etagLabel, value: selectedDownload.etag ?? "N/A" },
+                    ].map((meta) => (
+                      <div
+                        key={meta.label}
+                        style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                        className="px-2.5 py-1.5 rounded-md border min-w-0"
+                      >
+                        <div style={{ color: theme.textMuted }} className="text-[10px] uppercase tracking-wider">
+                          {meta.label}
+                        </div>
+                        <div className="font-mono text-[11px] font-medium truncate mt-0.5">
+                          {meta.value}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
-                      {t.savePathLabel}
+
+                  {/* URL & Save Path Cards with 1-click Copy */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="p-2.5 rounded-md border flex flex-col gap-1 min-w-0"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: theme.textMuted }} className="text-[10.5px] font-medium">
+                          {t.urlLabel}
+                        </span>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(selectedDownload.url);
+                            setCopiedField("url");
+                            setTimeout(() => setCopiedField(null), 1400);
+                          }}
+                          style={{ color: theme.accentText }}
+                          className="flex items-center gap-1 text-[10.5px] font-medium hover:opacity-80"
+                        >
+                          {copiedField === "url" ? <PhCheck size={12} /> : <PhCopy size={12} />}
+                          {copiedField === "url" ? "Copiado" : "Copiar"}
+                        </button>
+                      </div>
+                      <div className="font-mono text-[11px] break-all select-text">
+                        {selectedDownload.url}
+                      </div>
                     </div>
-                    <div className="font-mono break-all">{selectedDownload.save_path}</div>
+
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="p-2.5 rounded-md border flex flex-col gap-1 min-w-0"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: theme.textMuted }} className="text-[10.5px] font-medium">
+                          {t.savePathLabel}
+                        </span>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard?.writeText(selectedDownload.save_path);
+                            setCopiedField("path");
+                            setTimeout(() => setCopiedField(null), 1400);
+                          }}
+                          style={{ color: theme.accentText }}
+                          className="flex items-center gap-1 text-[10.5px] font-medium hover:opacity-80"
+                        >
+                          {copiedField === "path" ? <PhCheck size={12} /> : <PhCopy size={12} />}
+                          {copiedField === "path" ? "Copiado" : "Copiar"}
+                        </button>
+                      </div>
+                      <div className="font-mono text-[11px] break-all select-text">
+                        {selectedDownload.save_path}
+                      </div>
+                    </div>
                   </div>
+
                   {selectedDownload.status === "completed" && !selectedDownload.file_missing && (
                     <ChecksumVerifier filePath={selectedDownload.save_path} theme={theme} />
                   )}
-                  <div>
-                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
-                      {t.rangeSupport}
-                    </div>
-                    <div>
-                      {selectedDownload.supports_range ? t.yesDynamic : t.noSingle}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ color: theme.textMuted }} className="text-[11px] mb-0.5">
-                      {t.etagLabel}
-                    </div>
-                    <div className="font-mono">{selectedDownload.etag ?? "N/A"}</div>
-                  </div>
                 </div>
               )}
             </div>
@@ -1442,7 +1508,7 @@ export default function App() {
           borderColor: theme.border,
           color: theme.textMuted,
         }}
-        className="h-7 shrink-0 px-4 border-t flex items-center justify-between text-[11px] select-none"
+        className="h-7 shrink-0 px-3.5 border-t flex items-center justify-between text-[11px] select-none"
       >
         <div className="flex items-center gap-4">
           <span>
@@ -1457,22 +1523,50 @@ export default function App() {
               {counts.completed}
             </strong>
           </span>
-          <span>
-            Limite:{" "}
-            <strong style={{ color: theme.textPrimary }} className="font-mono">
+        </div>
+
+        <div className="flex items-center gap-3.5 font-mono">
+          <span
+            title="Limite de velocidade"
+            className="flex items-center gap-1"
+          >
+            <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} />
+            <strong style={{ color: theme.textPrimary }} className="font-medium">
               {settings.speed_limit_mbps > 0 ? `${settings.speed_limit_mbps} MB/s` : "Sem limite"}
             </strong>
           </span>
-        </div>
 
-        <div className="flex items-center gap-1.5 font-mono">
-          <PhHardDrive size={13} weight="duotone" style={{ color: theme.accent }} />
-          <span>
-            Espaço livre:{" "}
-            <strong style={{ color: theme.textPrimary }}>
+          <span
+            title={`Espaço livre em ${settings.save_directory}`}
+            className="flex items-center gap-1"
+          >
+            <PhHardDrive size={13} weight="duotone" style={{ color: theme.accent }} />
+            <strong style={{ color: theme.textPrimary }} className="font-medium">
               {diskFreeBytes !== null ? formatBytes(diskFreeBytes) : "..."}
             </strong>
           </span>
+
+          <button
+            onClick={() => {
+              if (inspectorHeight <= 0) {
+                setInspectorHeight(240);
+                setInspectorCollapsed(false);
+              } else {
+                setInspectorCollapsed((c) => !c);
+              }
+            }}
+            title={inspectorCollapsed ? "Mostrar painel inferior" : "Esconder painel inferior"}
+            style={{ color: theme.textSecondary }}
+            className="w-5 h-5 rounded flex items-center justify-center hover:opacity-80"
+          >
+            <PhCaretDown
+              size={13}
+              weight="bold"
+              className={`transition-transform duration-200 ${
+                inspectorCollapsed ? "rotate-180" : "rotate-0"
+              }`}
+            />
+          </button>
         </div>
       </footer>
 

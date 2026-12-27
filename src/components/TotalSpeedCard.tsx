@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Gauge } from "@phosphor-icons/react";
 import { ThemePalette } from "../themes";
 import { formatSpeed } from "../utils/format";
@@ -7,13 +7,12 @@ interface TotalSpeedCardProps {
   title: string;
   speed: number;
   peakSpeed: number;
-  history: number[];
   speedLimitMbps: number;
   theme: ThemePalette;
 }
 
 function splitSpeedValue(bytesPerSec: number): { value: string; unit: string } {
-  if (!bytesPerSec || bytesPerSec <= 0) return { value: "0", unit: "B/s" };
+  if (!bytesPerSec || bytesPerSec <= 0.5) return { value: "0", unit: "B/s" };
   if (bytesPerSec < 1024) return { value: `${Math.round(bytesPerSec)}`, unit: "B/s" };
   if (bytesPerSec < 1024 * 1024) {
     return { value: (bytesPerSec / 1024).toFixed(0), unit: "KB/s" };
@@ -21,37 +20,111 @@ function splitSpeedValue(bytesPerSec: number): { value: string; unit: string } {
   return { value: (bytesPerSec / (1024 * 1024)).toFixed(1), unit: "MB/s" };
 }
 
+/** Converts points into a silky Catmull-Rom -> Cubic Bézier SVG path */
+function buildSmoothPath(coords: Array<[number, number]>): string {
+  if (coords.length < 2) return "";
+  let d = `M${coords[0][0].toFixed(2)},${coords[0][1].toFixed(2)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[Math.min(coords.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${p2[0].toFixed(2)},${p2[1].toFixed(2)}`;
+  }
+  return d;
+}
+
+const SAMPLE_COUNT = 72; // 72 smooth points for 60fps ribbon
+
 export const TotalSpeedCard: React.FC<TotalSpeedCardProps> = ({
   title,
   speed,
   peakSpeed,
-  history,
   speedLimitMbps,
   theme,
 }) => {
-  const { value, unit } = splitSpeedValue(speed);
+  const targetSpeedRef = useRef(speed);
+  targetSpeedRef.current = speed;
 
-  const { linePath, areaPath } = useMemo(() => {
-    const w = 180;
-    const h = 42;
-    const padY = 4;
-    const pts = history.length >= 2 ? history : [0, 0];
-    const maxVal = Math.max(...pts, 1024 * 1024); // min 1 MB/s scale so idle stays flat at bottom
-    const stepX = w / (pts.length - 1);
+  const smoothedRef = useRef(0);
+  const scaleRef = useRef(1024 * 1024);
+  const samplesRef = useRef<number[]>(Array(SAMPLE_COUNT).fill(0));
+  const linePathRef = useRef<SVGPathElement>(null);
+  const areaPathRef = useRef<SVGPathElement>(null);
+  const [displaySpeed, setDisplaySpeed] = useState(0);
 
-    const coords = pts.map((v, i) => {
-      const x = i * stepX;
-      const ratio = Math.min(1, v / maxVal);
-      const y = h - padY - ratio * (h - padY * 2);
-      return [x, y] as const;
-    });
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+    let sampleAccum = 0;
+    let textAccum = 0;
 
-    const line = coords
-      .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
-      .join(" ");
-    const area = `${line} L${w},${h} L0,${h} Z`;
-    return { linePath: line, areaPath: area };
-  }, [history]);
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Exponential smoothing toward live target speed at 60fps
+      const alpha = 1 - Math.exp(-dt * 8.5);
+      smoothedRef.current += (targetSpeedRef.current - smoothedRef.current) * alpha;
+      if (smoothedRef.current < 1 && targetSpeedRef.current === 0) {
+        smoothedRef.current = 0;
+      }
+
+      // Push a new point every ~45ms for fluid horizontal scrolling
+      sampleAccum += dt;
+      if (sampleAccum >= 0.045) {
+        sampleAccum = 0;
+        const arr = samplesRef.current;
+        arr.shift();
+        arr.push(smoothedRef.current);
+      }
+
+      // Smoothly adapt Y-axis ceiling so peaks never jump abruptly
+      const arr = samplesRef.current;
+      let maxSample = 1024 * 1024;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] > maxSample) maxSample = arr[i];
+      }
+      const targetScale = maxSample * 1.15;
+      scaleRef.current += (targetScale - scaleRef.current) * (1 - Math.exp(-dt * 5));
+
+      // Update SVG paths directly via DOM ref (zero React re-renders at 60fps!)
+      const w = 180;
+      const h = 44;
+      const padY = 4;
+      const stepX = w / (arr.length - 1);
+      const coords: Array<[number, number]> = new Array(arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        const ratio = Math.min(1, arr[i] / Math.max(1, scaleRef.current));
+        const y = h - padY - ratio * (h - padY * 2);
+        coords[i] = [i * stepX, y];
+      }
+
+      const line = buildSmoothPath(coords);
+      if (linePathRef.current) linePathRef.current.setAttribute("d", line);
+      if (areaPathRef.current) {
+        areaPathRef.current.setAttribute("d", `${line} L${w},${h} L0,${h} Z`);
+      }
+
+      // Update numeric readout ~12x/sec for readable numbers without React overhead
+      textAccum += dt;
+      if (textAccum >= 0.08) {
+        textAccum = 0;
+        setDisplaySpeed(smoothedRef.current);
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const { value, unit } = splitSpeedValue(displaySpeed);
 
   return (
     <div
@@ -72,18 +145,19 @@ export const TotalSpeedCard: React.FC<TotalSpeedCardProps> = ({
         </span>
       </div>
 
-      {/* Live Sparkline Graph */}
-      <div className="w-full h-[42px] my-0.5">
-        <svg viewBox="0 0 180 42" preserveAspectRatio="none" className="w-full h-full overflow-visible">
+      {/* 60fps Smooth Bézier Sparkline */}
+      <div className="w-full h-[44px] my-0.5">
+        <svg viewBox="0 0 180 44" preserveAspectRatio="none" className="w-full h-full overflow-visible">
           <defs>
             <linearGradient id="voltSpeedGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={theme.accent} stopOpacity="0.32" />
               <stop offset="100%" stopColor={theme.accent} stopOpacity="0.02" />
             </linearGradient>
           </defs>
-          <path d={areaPath} fill="url(#voltSpeedGrad)" />
+          <path ref={areaPathRef} d="M0,40 L180,40 L180,44 L0,44 Z" fill="url(#voltSpeedGrad)" />
           <path
-            d={linePath}
+            ref={linePathRef}
+            d="M0,40 L180,40"
             fill="none"
             stroke={theme.accent}
             strokeWidth="1.75"
