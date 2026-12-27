@@ -35,13 +35,25 @@ pub fn tools_dir() -> PathBuf {
 }
 
 pub fn resolve_yt_dlp() -> Option<PathBuf> {
-    let local_bin = tools_dir().join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+    resolve_tool("yt-dlp")
+}
+
+pub fn resolve_ffmpeg() -> Option<PathBuf> {
+    resolve_tool("ffmpeg")
+}
+
+fn resolve_tool(name: &str) -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) {
+        format!("{}.exe", name)
+    } else {
+        name.to_string()
+    };
+    let local_bin = tools_dir().join(&bin_name);
     if local_bin.exists() {
         return Some(local_bin);
     }
-    // Check PATH
     let mut cmd = std::process::Command::new(if cfg!(windows) { "where" } else { "which" });
-    cmd.arg("yt-dlp");
+    cmd.arg(name);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -188,34 +200,90 @@ pub fn start_media_download(
             .to_string_lossy()
             .to_string();
 
+        let ffmpeg_path = resolve_ffmpeg();
+        let has_ffmpeg = ffmpeg_path.is_some();
+
         let mut cmd = Command::new(&yt_dlp);
         cmd.arg("--newline")
             .arg("--no-playlist")
             .arg("--no-warnings")
+            .arg("--print")
+            .arg("after_move:VOLTDM_FINAL:%(filepath)s")
             .arg("-o")
             .arg(&output_template);
 
+        if let Some(ref ff) = ffmpeg_path {
+            if let Some(parent) = ff.parent() {
+                cmd.arg("--ffmpeg-location").arg(parent);
+            }
+        }
+
         match preset.as_str() {
             "mp3" | "mp3_320" => {
-                cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "320K"]);
+                if has_ffmpeg {
+                    cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "320K"]);
+                } else {
+                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
+                }
             }
             "mp3_192" => {
-                cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "192K"]);
+                if has_ffmpeg {
+                    cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "192K"]);
+                } else {
+                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
+                }
             }
             "m4a" => {
-                cmd.args(["-x", "--audio-format", "m4a", "--audio-quality", "0"]);
+                cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
             }
             "1080p" => {
-                cmd.args(["-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"]);
+                if has_ffmpeg {
+                    cmd.args([
+                        "-f",
+                        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+                        "--merge-output-format",
+                        "mp4",
+                    ]);
+                } else {
+                    // Single muxed stream (video + audio together) — avoids unmerged leftover .m4a
+                    cmd.args(["-f", "best[height<=1080][ext=mp4]/best[ext=mp4]/best"]);
+                }
             }
             "720p" => {
-                cmd.args(["-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best"]);
+                if has_ffmpeg {
+                    cmd.args([
+                        "-f",
+                        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
+                        "--merge-output-format",
+                        "mp4",
+                    ]);
+                } else {
+                    cmd.args(["-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best"]);
+                }
             }
             "480p" => {
-                cmd.args(["-f", "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best"]);
+                if has_ffmpeg {
+                    cmd.args([
+                        "-f",
+                        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best",
+                        "--merge-output-format",
+                        "mp4",
+                    ]);
+                } else {
+                    cmd.args(["-f", "best[height<=480][ext=mp4]/best[ext=mp4]/best"]);
+                }
             }
             _ => {
-                cmd.args(["-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"]);
+                if has_ffmpeg {
+                    cmd.args([
+                        "-f",
+                        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                        "--merge-output-format",
+                        "mp4",
+                    ]);
+                } else {
+                    cmd.args(["-f", "best[ext=mp4]/best"]);
+                }
             }
         }
 
@@ -237,10 +305,19 @@ pub fn start_media_download(
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(rest) = line.strip_prefix("[download] Destination: ") {
-                    final_dest = Some(rest.trim().to_string());
+                if let Some(rest) = line.strip_prefix("VOLTDM_FINAL:") {
+                    let trimmed = rest.trim();
+                    if !trimmed.is_empty() {
+                        final_dest = Some(trimmed.to_string());
+                    }
                 } else if let Some(rest) = line.strip_prefix("[Merger] Merging formats into \"") {
                     final_dest = Some(rest.trim_end_matches('"').to_string());
+                } else if let Some(rest) = line.strip_prefix("[download] Destination: ") {
+                    let candidate = rest.trim().to_string();
+                    // Never let an audio-only .m4a overwrite a video download's destination
+                    if is_audio || !candidate.to_lowercase().ends_with(".m4a") {
+                        final_dest = Some(candidate);
+                    }
                 } else if line.starts_with("[download]") && line.contains('%') {
                     if let Some(pct) = parse_yt_dlp_percent(&line) {
                         let mut list = manager.downloads.write();
