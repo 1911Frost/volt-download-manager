@@ -136,7 +136,9 @@ export const DownloadRow = React.memo(function DownloadRow({
                 ? "#f59e0b"
                 : theme.accent,
             }}
-            className="h-full rounded-full"
+            className={`h-full rounded-full transition-[width] duration-200 ease-out ${
+              item.status === "downloading" ? "volt-progress-active" : ""
+            }`}
           />
         </div>
 

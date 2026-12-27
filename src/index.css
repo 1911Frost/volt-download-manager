@@ -25,6 +25,35 @@ svg {
   shape-rendering: geometricPrecision;
 }
 
+@keyframes volt-progress-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.volt-progress-active {
+  position: relative;
+  overflow: hidden;
+}
+
+.volt-progress-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 100%
+  );
+  animation: volt-progress-shimmer 1.5s ease-in-out infinite;
+  will-change: transform;
+}
+
 .flux-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--sb-thumb) transparent;

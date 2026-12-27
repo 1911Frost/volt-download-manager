@@ -185,7 +185,7 @@ export const DARK_THEMES: Record<DarkThemeId, ThemePalette> = {
     win: "#1d1719", bar: "#161113", side: "#211a1d", main: "#282023", panel: "#1f181b",
     card: "#31272b", border: "#44363c", accent: "#fb7185", accentSoft: "rgba(251, 113, 133, 0.16)", splitter: "#4c3d43",
   }),
-  arc_dark: makeDark("arc_dark", "Arc-Dark", {
+  arc_dark: makeDark("arc_dark", "Arc Dark", {
     win: "#383c4a", bar: "#2f343f", side: "#353945", main: "#404552", panel: "#383c4a",
     card: "#444a58", border: "#4b5162", accent: "#5294e2", accentSoft: "rgba(82, 148, 226, 0.20)", splitter: "#4f5666",
   }),
@@ -236,7 +236,7 @@ export const LIGHT_THEMES: Record<LightThemeId, ThemePalette> = {
     win: "#f2f2f2", bar: "#e5e5e5", side: "#efefef", main: "#ffffff", panel: "#f5f5f5",
     card: "#ffffff", border: "#dcdcdc", accent: "#18181b", accentSoft: "rgba(24, 24, 27, 0.10)", splitter: "#c9c9c9",
   }),
-  arc_light: makeLight("arc_light", "Arc-Light", {
+  arc_light: makeLight("arc_light", "Arc Light", {
     win: "#f5f6f7", bar: "#e7e8eb", side: "#f5f6f7", main: "#ffffff", panel: "#f5f6f7",
     card: "#ffffff", border: "#dcdfe3", accent: "#5294e2", accentSoft: "rgba(82, 148, 226, 0.12)", splitter: "#cfd6e6",
   }),

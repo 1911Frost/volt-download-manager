@@ -1516,8 +1516,12 @@ export default function App() {
                     <div className="flex items-center justify-between text-[11px] mb-1">
                       <span style={{ color: theme.textMuted }}>
                         {settings.auto_connections
-                          ? "Segmentação Dinâmica"
-                          : `Segmentação (${settings.default_connections} conexões)`}
+                          ? isPt
+                            ? "Segmentação Dinâmica"
+                            : "Dynamic Segmentation"
+                          : isPt
+                          ? `Segmentação (${settings.default_connections} conexões)`
+                          : `Segmentation (${settings.default_connections} connections)`}
                       </span>
                       <span style={{ color: theme.textMuted }} className="font-mono">
                         {selectedDownload.segments.filter((s) => s.active).length} {t.activeOf}{" "}
@@ -1623,9 +1627,9 @@ export default function App() {
                   {/* Compact Metadata Summary Strip */}
                   <div className="grid grid-cols-4 gap-2">
                     {[
-                      { label: "Domínio", value: selectedDownload.domain },
+                      { label: isPt ? "Domínio" : "Domain", value: selectedDownload.domain },
                       {
-                        label: "Tamanho",
+                        label: isPt ? "Tamanho" : "Size",
                         value:
                           selectedDownload.total_size > 0
                             ? `${formatBytes(selectedDownload.downloaded)} / ${formatBytes(selectedDownload.total_size)}`
@@ -1672,7 +1676,7 @@ export default function App() {
                           className="flex items-center gap-1 text-[10.5px] font-medium hover:opacity-80"
                         >
                           {copiedField === "url" ? <PhCheck size={12} /> : <PhCopy size={12} />}
-                          {copiedField === "url" ? "Copiado" : "Copiar"}
+                          {copiedField === "url" ? (isPt ? "Copiado" : "Copied") : (isPt ? "Copiar" : "Copy")}
                         </button>
                       </div>
                       <div className="font-mono text-[11px] break-all select-text">
@@ -1698,7 +1702,7 @@ export default function App() {
                           className="flex items-center gap-1 text-[10.5px] font-medium hover:opacity-80"
                         >
                           {copiedField === "path" ? <PhCheck size={12} /> : <PhCopy size={12} />}
-                          {copiedField === "path" ? "Copiado" : "Copiar"}
+                          {copiedField === "path" ? (isPt ? "Copiado" : "Copied") : (isPt ? "Copiar" : "Copy")}
                         </button>
                       </div>
                       <div className="font-mono text-[11px] break-all select-text">
@@ -1743,13 +1747,13 @@ export default function App() {
 
         <div className="flex items-center gap-2.5 font-mono">
           {/* Clickable Speed Limit with Upward Dropdown Popover */}
-          <div className="relative flex items-center">
+          <div className="relative flex items-center group">
             <button
               onClick={() => setShowLimitMenu((v) => !v)}
-              title={isPt ? "Alterar limite de velocidade" : "Change speed limit"}
+              aria-label={isPt ? "Alterar limite de velocidade" : "Change speed limit"}
               className="inline-flex items-center gap-1 leading-none hover:opacity-85 cursor-pointer"
             >
-              <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} className="shrink-0" />
+              <PhGauge size={14} weight="duotone" style={{ color: theme.accent }} className="shrink-0" />
               <strong style={{ color: theme.textPrimary }} className="font-medium">
                 {settings.speed_limit_mbps > 0
                   ? `${settings.speed_limit_mbps} MB/s`
@@ -1758,6 +1762,18 @@ export default function App() {
                   : "Unlimited"}
               </strong>
             </button>
+            {!showLimitMenu && (
+              <div
+                style={{
+                  backgroundColor: theme.modalBg,
+                  borderColor: theme.borderStrong,
+                  color: theme.textPrimary,
+                }}
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 bottom-7 z-50 px-2 py-1 rounded-md border shadow-lg font-sans text-[11px] font-medium whitespace-nowrap"
+              >
+                {isPt ? "Alterar limite de velocidade" : "Change speed limit"}
+              </div>
+            )}
 
             {showLimitMenu && (
               <>
@@ -1827,50 +1843,78 @@ export default function App() {
           </div>
 
           {/* Clickable Disk Space -> opens This PC in Windows Explorer */}
-          <button
-            onClick={handleOpenThisPc}
-            title={
-              isPt
+          <div className="relative flex items-center group">
+            <button
+              onClick={handleOpenThisPc}
+              aria-label={isPt ? "Abrir Este Computador" : "Open This PC"}
+              className="inline-flex items-center gap-1 leading-none hover:opacity-85 cursor-pointer"
+            >
+              <PhHardDrive size={14} weight="duotone" style={{ color: theme.accent }} className="shrink-0" />
+              <strong style={{ color: theme.textPrimary }} className="font-medium">
+                {diskFreeBytes !== null ? formatBytes(diskFreeBytes) : "..."}
+              </strong>
+            </button>
+            <div
+              style={{
+                backgroundColor: theme.modalBg,
+                borderColor: theme.borderStrong,
+                color: theme.textPrimary,
+              }}
+              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 bottom-7 z-50 px-2 py-1 rounded-md border shadow-lg font-sans text-[11px] font-medium whitespace-nowrap"
+            >
+              {isPt
                 ? `Abrir Este Computador (${settings.save_directory})`
-                : `Open This PC (${settings.save_directory})`
-            }
-            className="flex items-center gap-1 hover:opacity-85 cursor-pointer"
-          >
-            <PhHardDrive size={13} weight="duotone" style={{ color: theme.accent }} />
-            <strong style={{ color: theme.textPrimary }} className="font-medium">
-              {diskFreeBytes !== null ? formatBytes(diskFreeBytes) : "..."}
-            </strong>
-          </button>
+                : `Open This PC (${settings.save_directory})`}
+            </div>
+          </div>
 
-          <button
-            onClick={() => {
-              if (inspectorHeight <= 0) {
-                setInspectorHeight(240);
-                setInspectorCollapsed(false);
-              } else {
-                setInspectorCollapsed((c) => !c);
+          <div className="relative flex items-center group">
+            <button
+              onClick={() => {
+                if (inspectorHeight <= 0) {
+                  setInspectorHeight(240);
+                  setInspectorCollapsed(false);
+                } else {
+                  setInspectorCollapsed((c) => !c);
+                }
+              }}
+              aria-label={
+                inspectorCollapsed
+                  ? isPt
+                    ? "Mostrar painel inferior"
+                    : "Show bottom panel"
+                  : isPt
+                  ? "Esconder painel inferior"
+                  : "Hide bottom panel"
               }
-            }}
-            title={
-              inspectorCollapsed
+              style={{ color: theme.textSecondary }}
+              className="w-5 h-5 rounded flex items-center justify-center hover:opacity-80"
+            >
+              <PhCaretDown
+                size={14}
+                weight="bold"
+                className={`transition-transform duration-200 ${
+                  inspectorCollapsed ? "rotate-180" : "rotate-0"
+                }`}
+              />
+            </button>
+            <div
+              style={{
+                backgroundColor: theme.modalBg,
+                borderColor: theme.borderStrong,
+                color: theme.textPrimary,
+              }}
+              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 bottom-7 z-50 px-2 py-1 rounded-md border shadow-lg font-sans text-[11px] font-medium whitespace-nowrap"
+            >
+              {inspectorCollapsed
                 ? isPt
                   ? "Mostrar painel inferior"
                   : "Show bottom panel"
                 : isPt
                 ? "Esconder painel inferior"
-                : "Hide bottom panel"
-            }
-            style={{ color: theme.textSecondary }}
-            className="w-5 h-5 rounded flex items-center justify-center hover:opacity-80"
-          >
-            <PhCaretDown
-              size={13}
-              weight="bold"
-              className={`transition-transform duration-200 ${
-                inspectorCollapsed ? "rotate-180" : "rotate-0"
-              }`}
-            />
-          </button>
+                : "Hide bottom panel"}
+            </div>
+          </div>
         </div>
       </footer>
 
@@ -2870,6 +2914,26 @@ export default function App() {
                           style={{ color: theme.accentText }}
                         >
                           github.com/1911Frost/volt-download-manager
+                        </button>
+                      </div>
+                      <div
+                        style={{ borderColor: theme.border }}
+                        className="px-3.5 py-2.5 flex items-center justify-between"
+                      >
+                        <span style={{ color: theme.textMuted }}>
+                          {isPt ? "Créditos de Temas" : "Theme Credits"}
+                        </span>
+                        <button
+                          onClick={() =>
+                            isTauri() &&
+                            invoke("open_external_url", {
+                              url: "https://github.com/horst3180/arc-theme",
+                            }).catch(console.error)
+                          }
+                          className="font-mono text-[11px] hover:underline cursor-pointer"
+                          style={{ color: theme.accentText }}
+                        >
+                          Arc Dark / Arc Light — horst3180
                         </button>
                       </div>
                     </div>
