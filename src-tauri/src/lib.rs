@@ -486,7 +486,18 @@ fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
                                         let _ = win.unminimize();
                                         let _ = win.set_focus();
                                     }
-                                    let _ = app_c.emit("media-download-captured", captured);
+                                    if let Some(preset) = captured.preset.clone().filter(|p| !p.is_empty()) {
+                                        let mgr = Arc::clone(&app_c.state::<AppState>().manager);
+                                        let _ = media::start_media_download(
+                                            mgr,
+                                            app_c.clone(),
+                                            captured.url,
+                                            preset,
+                                            captured.title,
+                                        );
+                                    } else {
+                                        let _ = app_c.emit("media-download-captured", captured);
+                                    }
                                     let _ = writer.write_all(b"{\"status\":\"captured\"}\n").await;
                                     continue;
                                 }

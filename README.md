@@ -4,7 +4,7 @@
   <p><strong>Fast, lightweight, multi-connection download manager for Windows 11 — built with Rust, Tauri v2, SQLite (WAL), and React.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.4.0-0078D4?style=flat-square" alt="Version 1.4.0" />
+    <img src="https://img.shields.io/badge/version-1.4.1-0078D4?style=flat-square" alt="Version 1.4.1" />
     <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square" alt="Windows 11 x64" />
     <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-f97316?style=flat-square" alt="Rust + Tauri v2 + React" />
     <img src="https://img.shields.io/badge/themes-24%20Light%20%26%20Dark-8b5cf6?style=flat-square" alt="24 Themes" />
@@ -17,6 +17,29 @@
 ## Overview
 
 **VoltDM** is a modern, high-performance Windows 11 download manager inspired by classic multi-segment accelerators like Internet Download Manager (IDM), engineered from the ground up with a **lock-free Rust engine**, **256 KB buffered direct-offset disk I/O**, **SQLite WAL persistence**, and a **60fps virtualized React UI**.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/main-light.png" alt="VoltDM Main Interface" /></td>
+    <td><img src="docs/screenshots/segments-inspector.png" alt="Dynamic Segmentation & Rust Engine Log" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><strong>Main Interface</strong> — Clean Windows 11 layout with Phosphor Duotone icons & 60fps speed visualizer</sub></td>
+    <td align="center"><sub><strong>Live Inspector</strong> — Dynamic Segmentation map & real-time Rust Engine Log</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/capture-modal.png" alt="Smart Capture Modal" /></td>
+    <td><img src="docs/screenshots/settings-info.png" alt="Settings & Info" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><strong>Smart Capture Modal</strong> — Drive free space, category folder memory & Add to Queue</sub></td>
+    <td align="center"><sub><strong>Settings & Info</strong> — Dedicated Engine, Speed Limit, Folders, Hotkeys, 24 Themes & 51 Languages</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -54,13 +77,13 @@
 ## Installation (Windows 11 x64)
 
 1. Download the latest installer from the [Releases](https://github.com/1911Frost/volt-download-manager/releases) page:
-   - **`VoltDM_1.4.0_x64-setup.exe`** (NSIS Installer — recommended)
-   - **`VoltDM_1.4.0_x64_en-US.msi`** (MSI Package)
+   - **`VoltDM_1.4.1_x64-setup.exe`** (NSIS Installer — recommended)
+   - **`VoltDM_1.4.1_x64_en-US.msi`** (MSI Package)
 2. Run the installer and launch **VoltDM** from the Start Menu.
 3. *(Optional — Browser Extension)*:
    - Open `edge://extensions` or `chrome://extensions`
    - Enable **Developer Mode**
-   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.4.0.zip` from Releases).
+   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.4.1.zip` from Releases).
    - VoltDM automatically registers the Native Messaging Host (`com.voltdm.native`) on startup.
 
 ---

@@ -2,6 +2,14 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.4.1] - 2026-12-27
+
+### Added & Improved
+- **Redesigned Floating Video/Audio Picker (`browser-extension/content-video.js`):** Rebuilt inside a Shadow DOM widget matching VoltDM's dark UI with an integrated quality dropdown for **Video** (`Best/4K MP4`, `1080p`, `720p`, `480p`) and **Audio** (`MP3 320 kbps`, `MP3 192 kbps`, `M4A Original`), plus live feedback toasts.
+- **Direct Media Preset Execution (`media.rs`, `lib.rs`):** Selecting a video or audio quality directly from the browser overlay immediately starts the `yt-dlp` download in VoltDM.
+- **Unified Full-Bleed Desktop & README Icon:** Official VoltDM segmented arrow inside a full-bleed obsidian squircle with specular white rim glow, with clean Windows icon cache refresh (`ie4uinit.exe -show`).
+- **README Screenshots Gallery:** Added full UI screenshots (`docs/screenshots/`) showcasing the main view, live segment inspector, capture modal, and settings.
+
 ## [1.4.0] - 2026-12-27
 
 ### Added

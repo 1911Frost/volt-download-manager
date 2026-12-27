@@ -18,6 +18,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub struct CapturedMedia {
     pub url: String,
     pub title: Option<String>,
+    pub preset: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,8 +118,14 @@ pub fn start_media_download(
     let save_dir = PathBuf::from(&manager.settings.read().save_directory);
     std::fs::create_dir_all(&save_dir).map_err(|e| e.to_string())?;
 
-    let is_audio = preset == "mp3";
-    let ext = if is_audio { "mp3" } else { "mp4" };
+    let is_audio = preset.starts_with("mp3") || preset == "m4a";
+    let ext = if preset == "m4a" {
+        "m4a"
+    } else if is_audio {
+        "mp3"
+    } else {
+        "mp4"
+    };
     let base_name = title_hint
         .as_deref()
         .map(|s| s.trim())
@@ -189,14 +196,23 @@ pub fn start_media_download(
             .arg(&output_template);
 
         match preset.as_str() {
-            "mp3" => {
-                cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "0"]);
+            "mp3" | "mp3_320" => {
+                cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "320K"]);
+            }
+            "mp3_192" => {
+                cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "192K"]);
+            }
+            "m4a" => {
+                cmd.args(["-x", "--audio-format", "m4a", "--audio-quality", "0"]);
             }
             "1080p" => {
                 cmd.args(["-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"]);
             }
             "720p" => {
                 cmd.args(["-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best"]);
+            }
+            "480p" => {
+                cmd.args(["-f", "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best"]);
             }
             _ => {
                 cmd.args(["-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"]);

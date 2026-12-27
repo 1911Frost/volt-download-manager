@@ -130,6 +130,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       type: "media_capture",
       url: msg.url,
       title: msg.title || null,
+      preset: msg.preset || null,
     }).then(sendResponse);
     return true;
   }

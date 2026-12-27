@@ -179,7 +179,7 @@ export default function App() {
   const [activeDragIds, setActiveDragIds] = useState<string[]>([]);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [addSaveDir, setAddSaveDir] = useState<string>("");
-  const [appVersion, setAppVersion] = useState("1.4.0");
+  const [appVersion, setAppVersion] = useState("1.4.1");
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
   const speedSamplesRef = useRef<{ sum: number; count: number }>({ sum: 0, count: 0 });
