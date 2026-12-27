@@ -700,7 +700,9 @@ pub fn run() {
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon() {
+            if let Ok(tray_img) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png")) {
+                tray_builder = tray_builder.icon(tray_img);
+            } else if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _ = tray_builder.build(app)?;
