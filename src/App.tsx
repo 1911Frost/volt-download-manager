@@ -165,6 +165,10 @@ export default function App() {
   >("engine");
   const [appVersion, setAppVersion] = useState("1.3.0");
   const [peakSpeed, setPeakSpeed] = useState(0);
+  const [avgSpeed, setAvgSpeed] = useState(0);
+  const speedSamplesRef = useRef<{ sum: number; count: number }>({ sum: 0, count: 0 });
+  const [lastNonZeroLimit, setLastNonZeroLimit] = useState(5);
+  const [showLimitMenu, setShowLimitMenu] = useState(false);
   const [diskFreeBytes, setDiskFreeBytes] = useState<number | null>(null);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [copiedField, setCopiedField] = useState<"url" | "path" | null>(null);
@@ -187,6 +191,7 @@ export default function App() {
 
   const theme = resolveTheme(settings.theme);
   const t = useMemo(() => getTranslations(settings.language), [settings.language]);
+  const isPt = settings.language.toLowerCase().startsWith("pt");
   const isRtl = isRtlLanguage(settings.language);
   const hotkeys: HotkeysConfig = useMemo(
     () => ({ ...DEFAULT_HOTKEYS, ...(settings.hotkeys ?? {}) }),
@@ -364,7 +369,8 @@ export default function App() {
   const startDownloadImmediate = async (
     item: CapturedDownload,
     conns: number,
-    duplicateAction?: "rename" | "overwrite"
+    duplicateAction?: "rename" | "overwrite",
+    startQueued = false
   ) => {
     if (!isTauri()) return;
     try {
@@ -377,6 +383,7 @@ export default function App() {
         cookies: item.cookies ?? null,
         knownSize: item.file_size ?? null,
         duplicateAction: duplicateAction ?? null,
+        startQueued,
       });
       setSelectedIds([created.id]); setLastClickedId(created.id);
     } catch (err) {
@@ -739,12 +746,52 @@ export default function App() {
     [downloads]
   );
 
-  // Track peak speed for the Total Speed visualizer
+  // Track peak & average speed for the Total Speed visualizer
   useEffect(() => {
     if (totalSpeed > peakSpeed) {
       setPeakSpeed(totalSpeed);
     }
+    if (totalSpeed > 0) {
+      speedSamplesRef.current.sum += totalSpeed;
+      speedSamplesRef.current.count += 1;
+      setAvgSpeed(speedSamplesRef.current.sum / speedSamplesRef.current.count);
+    }
   }, [totalSpeed, peakSpeed]);
+
+  useEffect(() => {
+    if (settings.speed_limit_mbps > 0) {
+      setLastNonZeroLimit(settings.speed_limit_mbps);
+    }
+  }, [settings.speed_limit_mbps]);
+
+  const handleToggleSpeedLimit = () => {
+    if (settings.speed_limit_mbps > 0) {
+      updateSettings({ speed_limit_mbps: 0 });
+    } else {
+      updateSettings({ speed_limit_mbps: lastNonZeroLimit || 5 });
+    }
+  };
+
+  const handleOpenFile = (item: DownloadItem) => {
+    if (!isTauri()) return;
+    if (item.status === "completed" && !item.file_missing) {
+      invoke("open_file", { path: item.save_path }).catch(console.error);
+    }
+  };
+
+  const handleOpenThisPc = () => {
+    if (!isTauri()) return;
+    invoke("open_this_pc").catch(console.error);
+  };
+
+  const handleQueueAllCaptured = async () => {
+    const queue = [...capturedQueue];
+    setCapturedQueue([]);
+    const conns = settings.auto_connections ? 0 : settings.default_connections;
+    for (const item of queue) {
+      await startDownloadImmediate(item, conns, undefined, true);
+    }
+  };
 
   // Poll free disk space for the configured download directory
   useEffect(() => {
@@ -1050,9 +1097,9 @@ export default function App() {
                   { id: "archives", label: t.archives, count: counts.archives },
                   { id: "videos", label: t.videos, count: counts.videos },
                   { id: "music", label: t.music, count: counts.music },
-                  { id: "images", label: "Images", count: counts.images },
+                  { id: "images", label: isPt ? "Imagens" : "Images", count: counts.images },
                   { id: "documents", label: t.documents, count: counts.documents },
-                  { id: "other", label: "Other", count: counts.other },
+                  { id: "other", label: isPt ? "Outros" : "Other", count: counts.other },
                 ].map((cat) => {
                   const active = filter === cat.id;
                   return (
@@ -1082,12 +1129,14 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom Total Speed Card (60fps smooth Bézier visualizer) */}
+          {/* Bottom Total Speed Card (60fps smooth Bézier visualizer: Peak + Avg) */}
           <TotalSpeedCard
             title={t.totalSpeed}
             speed={totalSpeed}
             peakSpeed={peakSpeed}
-            speedLimitMbps={settings.speed_limit_mbps}
+            avgSpeed={avgSpeed}
+            peakLabel={isPt ? "Pico" : "Peak"}
+            avgLabel={isPt ? "Média" : "Avg"}
             theme={theme}
           />
         </aside>
@@ -1103,7 +1152,7 @@ export default function App() {
             style={{ borderColor: theme.border }}
             className="h-12 shrink-0 px-4 border-b flex items-center justify-between gap-2"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowAddModal(true)}
                 style={{ backgroundColor: theme.accent }}
@@ -1114,44 +1163,65 @@ export default function App() {
               </button>
               <button
                 onClick={handleResumeAll}
+                title={t.resumeAll}
+                aria-label={t.resumeAll}
                 style={{
                   backgroundColor: theme.btnSecondaryBg,
                   borderColor: theme.border,
                   color: theme.textPrimary,
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs"
+                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
               >
-                <Play size={13} />
-                {t.resumeAll}
+                <Play size={14} />
               </button>
               <button
                 onClick={handlePauseAll}
+                title={t.pauseAll}
+                aria-label={t.pauseAll}
                 style={{
                   backgroundColor: theme.btnSecondaryBg,
                   borderColor: theme.border,
                   color: theme.textPrimary,
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs"
+                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
               >
-                <Pause size={13} />
-                {t.pauseAll}
+                <Pause size={14} />
               </button>
               <button
                 onClick={handleRemoveSelected}
                 disabled={selectedIds.length === 0}
+                title={selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
+                aria-label={t.remove}
                 style={{
                   backgroundColor: theme.btnSecondaryBg,
                   borderColor: theme.border,
                   color: theme.textPrimary,
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs disabled:opacity-40"
+                className="w-8 h-8 rounded-md border flex items-center justify-center disabled:opacity-40 hover:opacity-90"
               >
-                <Trash2 size={13} />
-                {selectedIds.length > 1 ? `${t.remove} (${selectedIds.length})` : t.remove}
+                <Trash2 size={14} />
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={handleToggleSpeedLimit}
+                title={
+                  settings.speed_limit_mbps > 0
+                    ? `${isPt ? "Desativar limite" : "Disable speed limit"} (${settings.speed_limit_mbps} MB/s)`
+                    : `${isPt ? "Ativar limite" : "Enable speed limit"} (${lastNonZeroLimit} MB/s)`
+                }
+                aria-label={isPt ? "Alternar limite de velocidade" : "Toggle speed limit"}
+                style={{
+                  backgroundColor:
+                    settings.speed_limit_mbps > 0 ? theme.accentSoft : theme.btnSecondaryBg,
+                  borderColor: settings.speed_limit_mbps > 0 ? theme.accent : theme.border,
+                  color: settings.speed_limit_mbps > 0 ? theme.accentText : theme.textPrimary,
+                }}
+                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+              >
+                <PhGauge size={16} weight="duotone" />
+              </button>
               <button
                 onClick={() => setShowSettingsModal(true)}
                 title={t.settings}
@@ -1215,6 +1285,7 @@ export default function App() {
                         labels={rowLabels}
                         getCategoryIcon={getCategoryIcon}
                         onClick={handleItemClick}
+                        onDoubleClick={handleOpenFile}
                         onContextMenu={handleItemContextMenu}
                         onRedownload={handleRedownload}
                         onOpenFolder={handleOpenFolder}
@@ -1508,17 +1579,17 @@ export default function App() {
           borderColor: theme.border,
           color: theme.textMuted,
         }}
-        className="h-7 shrink-0 px-3.5 border-t flex items-center justify-between text-[11px] select-none"
+        className="h-7 shrink-0 px-3.5 border-t flex items-center justify-between text-[11px] select-none relative"
       >
         <div className="flex items-center gap-4">
           <span>
-            Ativos:{" "}
+            {isPt ? "Ativos:" : "Active:"}{" "}
             <strong style={{ color: theme.textPrimary }} className="font-mono">
               {counts.active}
             </strong>
           </span>
           <span>
-            Concluídos:{" "}
+            {isPt ? "Concluídos:" : "Completed:"}{" "}
             <strong style={{ color: theme.textPrimary }} className="font-mono">
               {counts.completed}
             </strong>
@@ -1526,25 +1597,105 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3.5 font-mono">
-          <span
-            title="Limite de velocidade"
-            className="flex items-center gap-1"
-          >
-            <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} />
-            <strong style={{ color: theme.textPrimary }} className="font-medium">
-              {settings.speed_limit_mbps > 0 ? `${settings.speed_limit_mbps} MB/s` : "Sem limite"}
-            </strong>
-          </span>
+          {/* Clickable Speed Limit with Upward Dropdown Popover */}
+          <div className="relative">
+            <button
+              onClick={() => setShowLimitMenu((v) => !v)}
+              title={isPt ? "Alterar limite de velocidade" : "Change speed limit"}
+              className="flex items-center gap-1 hover:opacity-85 cursor-pointer"
+            >
+              <PhGauge size={13} weight="duotone" style={{ color: theme.accent }} />
+              <strong style={{ color: theme.textPrimary }} className="font-medium">
+                {settings.speed_limit_mbps > 0
+                  ? `${settings.speed_limit_mbps} MB/s`
+                  : isPt
+                  ? "Sem limite"
+                  : "Unlimited"}
+              </strong>
+            </button>
 
-          <span
-            title={`Espaço livre em ${settings.save_directory}`}
-            className="flex items-center gap-1"
+            {showLimitMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowLimitMenu(false)}
+                />
+                <div
+                  style={{
+                    backgroundColor: theme.modalBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.textPrimary,
+                  }}
+                  className="absolute bottom-7 right-0 z-50 w-56 rounded-lg border shadow-2xl p-1.5 flex flex-col gap-0.5 font-sans text-xs"
+                >
+                  {[
+                    { val: 0, label: isPt ? "Sem limite" : "Unlimited" },
+                    { val: 10, label: "10.0 MB/s" },
+                    { val: 5, label: "5.0 MB/s" },
+                    { val: 2, label: "2.0 MB/s" },
+                    { val: 1, label: "1.0 MB/s" },
+                  ].map((opt) => {
+                    const active = settings.speed_limit_mbps === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        onClick={() => {
+                          updateSettings({ speed_limit_mbps: opt.val });
+                          setShowLimitMenu(false);
+                        }}
+                        style={{
+                          backgroundColor: active ? theme.accent : "transparent",
+                          color: active ? "#ffffff" : theme.textPrimary,
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md text-left flex items-center gap-2 hover:opacity-90 font-medium"
+                      >
+                        <span className="w-3.5 inline-flex justify-center">
+                          {active && <PhCheck size={12} weight="bold" />}
+                        </span>
+                        <span className="font-mono">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                  <div
+                    style={{ backgroundColor: theme.border }}
+                    className="h-px my-1"
+                  />
+                  <button
+                    onClick={() => {
+                      setShowLimitMenu(false);
+                      setSettingsTab("engine");
+                      setShowSettingsModal(true);
+                    }}
+                    style={{ color: theme.textSecondary }}
+                    className="w-full px-2.5 py-1.5 rounded-md text-left flex items-center gap-2 hover:opacity-85"
+                  >
+                    <Sliders size={12} />
+                    <span>
+                      {isPt
+                        ? "Configurações do limite de velocidade..."
+                        : "Speed limit settings..."}
+                    </span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Clickable Disk Space -> opens This PC in Windows Explorer */}
+          <button
+            onClick={handleOpenThisPc}
+            title={
+              isPt
+                ? `Abrir Este Computador (${settings.save_directory})`
+                : `Open This PC (${settings.save_directory})`
+            }
+            className="flex items-center gap-1 hover:opacity-85 cursor-pointer"
           >
             <PhHardDrive size={13} weight="duotone" style={{ color: theme.accent }} />
             <strong style={{ color: theme.textPrimary }} className="font-medium">
               {diskFreeBytes !== null ? formatBytes(diskFreeBytes) : "..."}
             </strong>
-          </span>
+          </button>
 
           <button
             onClick={() => {
@@ -1555,7 +1706,15 @@ export default function App() {
                 setInspectorCollapsed((c) => !c);
               }
             }}
-            title={inspectorCollapsed ? "Mostrar painel inferior" : "Esconder painel inferior"}
+            title={
+              inspectorCollapsed
+                ? isPt
+                  ? "Mostrar painel inferior"
+                  : "Show bottom panel"
+                : isPt
+                ? "Esconder painel inferior"
+                : "Hide bottom panel"
+            }
             style={{ color: theme.textSecondary }}
             className="w-5 h-5 rounded flex items-center justify-center hover:opacity-80"
           >
@@ -2384,14 +2543,22 @@ export default function App() {
               <button
                 onClick={() => setCapturedQueue([])}
                 style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
-                className="px-3.5 py-1.5 rounded-md border text-xs"
+                className="px-3 py-1.5 rounded-md border text-xs font-medium"
               >
                 {capturedQueue.length === 1 ? t.ignore : t.ignoreAll}
               </button>
               <button
+                onClick={handleQueueAllCaptured}
+                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border, color: theme.textPrimary }}
+                className="px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5"
+              >
+                <Clock size={13} />
+                {isPt ? "Adicionar à fila" : "Add to Queue"}
+              </button>
+              <button
                 onClick={handleConfirmAllCaptured}
                 style={{ backgroundColor: theme.accent }}
-                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
+                className="px-3.5 py-1.5 rounded-md text-white text-xs font-semibold"
               >
                 {capturedQueue.length === 1
                   ? t.downloadNow

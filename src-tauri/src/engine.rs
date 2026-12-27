@@ -369,6 +369,7 @@ impl DownloadManager {
         cookies: Option<String>,
         known_size: Option<u64>,
         duplicate_action: Option<String>, // None | "rename" | "overwrite"
+        start_queued: Option<bool>,
     ) -> Result<DownloadItem, String> {
         let parsed = Url::parse(&url_str).map_err(|e| format!("Invalid URL: {}", e))?;
         let domain = parsed.host_str().unwrap_or("unknown").to_string();
@@ -405,7 +406,7 @@ impl DownloadManager {
             connections.clamp(1, 32)
         };
 
-        let start_now = self.has_free_slot();
+        let start_now = !start_queued.unwrap_or(false) && self.has_free_slot();
 
         let mut item = DownloadItem {
             id: Uuid::new_v4().to_string(),

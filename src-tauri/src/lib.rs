@@ -171,6 +171,7 @@ fn add_download(
     cookies: Option<String>,
     known_size: Option<u64>,
     duplicate_action: Option<String>,
+    start_queued: Option<bool>,
 ) -> Result<DownloadItem, String> {
     state.manager.add_download_fast(
         app,
@@ -182,6 +183,7 @@ fn add_download(
         cookies,
         known_size,
         duplicate_action,
+        start_queued,
     )
 }
 
@@ -355,6 +357,32 @@ fn open_directory(path: String) {
             .arg(&path)
             .spawn();
     }
+}
+
+#[tauri::command]
+fn open_this_pc() {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg("shell:MyComputerFolder")
+            .spawn();
+    }
+}
+
+#[tauri::command]
+fn open_file(path: String) -> bool {
+    if !std::path::Path::new(&path).exists() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+    true
 }
 
 fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
@@ -634,7 +662,9 @@ pub fn run() {
             compute_file_sha256,
             get_disk_free_space,
             open_in_explorer,
-            open_directory
+            open_directory,
+            open_this_pc,
+            open_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running VoltDM");

@@ -21,6 +21,7 @@ export interface DownloadRowProps {
   };
   getCategoryIcon: (cat: DownloadCategory) => React.ReactNode;
   onClick: (e: React.MouseEvent, item: DownloadItem) => void;
+  onDoubleClick: (item: DownloadItem) => void;
   onContextMenu: (e: React.MouseEvent, item: DownloadItem) => void;
   onRedownload: (id: string) => void;
   onOpenFolder: (path: string) => void;
@@ -34,6 +35,7 @@ export const DownloadRow = React.memo(function DownloadRow({
   labels,
   getCategoryIcon,
   onClick,
+  onDoubleClick,
   onContextMenu,
   onRedownload,
   onOpenFolder,
@@ -62,6 +64,7 @@ export const DownloadRow = React.memo(function DownloadRow({
   return (
     <div
       onClick={(e) => onClick(e, item)}
+      onDoubleClick={() => onDoubleClick(item)}
       onContextMenu={(e) => onContextMenu(e, item)}
       style={{
         backgroundColor: isSelected ? theme.cardSelected : theme.cardBg,

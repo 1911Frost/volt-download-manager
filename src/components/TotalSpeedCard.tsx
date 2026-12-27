@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Gauge } from "@phosphor-icons/react";
 import { ThemePalette } from "../themes";
 import { formatSpeed } from "../utils/format";
 
@@ -7,7 +6,9 @@ interface TotalSpeedCardProps {
   title: string;
   speed: number;
   peakSpeed: number;
-  speedLimitMbps: number;
+  avgSpeed: number;
+  peakLabel: string;
+  avgLabel: string;
   theme: ThemePalette;
 }
 
@@ -44,7 +45,9 @@ export const TotalSpeedCard: React.FC<TotalSpeedCardProps> = ({
   title,
   speed,
   peakSpeed,
-  speedLimitMbps,
+  avgSpeed,
+  peakLabel,
+  avgLabel,
   theme,
 }) => {
   const targetSpeedRef = useRef(speed);
@@ -167,22 +170,21 @@ export const TotalSpeedCard: React.FC<TotalSpeedCardProps> = ({
         </svg>
       </div>
 
-      {/* Bottom Limit + Peak Row */}
+      {/* Bottom Peak + Avg Row */}
       <div
         style={{ color: theme.textMuted }}
-        className="flex items-center justify-between text-[10.5px] pt-0.5"
+        className="flex items-center justify-between gap-2 text-[10.5px] pt-1 font-mono"
       >
-        <span className="flex items-center gap-1 truncate">
-          <Gauge size={12} weight="duotone" />
-          <span>Limite</span>
-          <strong style={{ color: theme.textPrimary }} className="font-semibold">
-            {speedLimitMbps > 0 ? `${speedLimitMbps} MB/s` : "Desligado"}
-          </strong>
-        </span>
-        <span className="font-mono shrink-0">
-          Pico{" "}
+        <span className="truncate">
+          {peakLabel}{" "}
           <strong style={{ color: theme.textPrimary }} className="font-semibold">
             {peakSpeed > 0 ? formatSpeed(peakSpeed) : "0 B/s"}
+          </strong>
+        </span>
+        <span className="truncate text-right">
+          {avgLabel}{" "}
+          <strong style={{ color: theme.textPrimary }} className="font-semibold">
+            {avgSpeed > 0 ? formatSpeed(avgSpeed) : "0 B/s"}
           </strong>
         </span>
       </div>
