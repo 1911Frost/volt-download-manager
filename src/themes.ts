@@ -149,9 +149,9 @@ export const DARK_THEMES: Record<DarkThemeId, ThemePalette> = {
     win: "#2b2b2b", bar: "#242424", side: "#292929", main: "#313131", panel: "#2a2a2a",
     card: "#383838", border: "#464646", accent: "#9ca3af", accentSoft: "rgba(156, 163, 175, 0.18)", splitter: "#484848",
   }),
-  oled_obsidian: makeDark("oled_obsidian", "OLED Obsidian", {
-    win: "#09090b", bar: "#050507", side: "#0c0c0f", main: "#111115", panel: "#0b0b0e",
-    card: "#17171d", border: "#24242d", accent: "#38bdf8", accentSoft: "rgba(56, 189, 248, 0.16)", splitter: "#27272a",
+  oled_obsidian: makeDark("oled_obsidian", "OLED Black", {
+    win: "#000000", bar: "#000000", side: "#000000", main: "#000000", panel: "#000000",
+    card: "#0a0a0c", border: "#1c1c21", accent: "#38bdf8", accentSoft: "rgba(56, 189, 248, 0.16)", splitter: "#1c1c21",
   }),
   nordic_slate: makeDark("nordic_slate", "Nordic Slate", {
     win: "#242933", bar: "#1e222a", side: "#272c37", main: "#2e3440", panel: "#262b36",

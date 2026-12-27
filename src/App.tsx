@@ -168,7 +168,9 @@ export default function App() {
   const draggedIdRef = useRef<string | null>(null);
   const dragStartYRef = useRef<number>(0);
   const isRowDraggingRef = useRef<boolean>(false);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [addSaveDir, setAddSaveDir] = useState<string>("");
   const [appVersion, setAppVersion] = useState("1.3.0");
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
@@ -817,6 +819,7 @@ export default function App() {
       if (!draggedIdRef.current) return;
       if (!isRowDraggingRef.current && Math.abs(e.clientY - dragStartYRef.current) > 6) {
         isRowDraggingRef.current = true;
+        setActiveDragId(draggedIdRef.current);
         document.body.style.cursor = "grabbing";
       }
     };
@@ -830,6 +833,7 @@ export default function App() {
       }
       draggedIdRef.current = null;
       isRowDraggingRef.current = false;
+      setActiveDragId(null);
       setDragOverId(null);
       document.body.style.cursor = "";
     };
@@ -1413,6 +1417,7 @@ export default function App() {
                         onRedownload={handleRedownload}
                         onOpenFolder={handleOpenFolder}
                         onTogglePause={handleTogglePause}
+                        isBeingDragged={activeDragId === item.id}
                         isDragTarget={dragOverId === item.id}
                         onPointerDragStart={handlePointerDragStart}
                         onPointerDragEnter={handlePointerDragEnter}
@@ -1869,77 +1874,213 @@ export default function App() {
         </div>
       </footer>
 
-      {/* ADD URL MODAL */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div
-            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
-            className="w-[460px] rounded-xl border shadow-2xl overflow-hidden"
-          >
+      {/* ADD URL MODAL (Redesigned) */}
+      {showAddModal && (() => {
+        const detectedUrls = newUrl
+          .split(/\r?\n/)
+          .map((u) => u.trim())
+          .filter((u) => /^https?:\/\//i.test(u));
+        const targetDir = addSaveDir || settings.save_directory;
+
+        const submitManual = async (startQueued: boolean) => {
+          if (detectedUrls.length === 0) return;
+          const conns = settings.auto_connections ? 0 : newConnections;
+          setNewUrl("");
+          setAddSaveDir("");
+          setShowAddModal(false);
+          for (const u of detectedUrls) {
+            await startDownloadImmediate(
+              { url: u, filename: "" },
+              conns,
+              undefined,
+              startQueued,
+              targetDir
+            );
+          }
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
             <div
-              style={{ borderColor: theme.border }}
-              className="px-4 py-3 border-b flex items-center justify-between"
+              style={{
+                backgroundColor: theme.modalBg,
+                borderColor: theme.borderStrong,
+                color: theme.textPrimary,
+              }}
+              className="w-[520px] max-w-full rounded-xl border shadow-2xl overflow-hidden flex flex-col"
             >
-              <span className="font-semibold text-sm">{t.addModalTitle}</span>
-              <button onClick={() => setShowAddModal(false)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="p-4 flex flex-col gap-3">
-              <div>
-                <label style={{ color: theme.textSecondary }} className="block text-xs mb-1">
-                  {t.urlsInputLabel}
-                </label>
-                <textarea
-                  rows={3}
-                  value={newUrl}
-                  onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder={"https://example.com/file1.zip\nhttps://example.com/file2.iso"}
+              {/* Header */}
+              <div
+                style={{ backgroundColor: theme.panelBg, borderColor: theme.border }}
+                className="px-4 py-3 border-b flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <Zap size={16} style={{ color: theme.accent }} />
+                  <span className="font-semibold text-sm">{t.addModalTitle}</span>
+                  {detectedUrls.length > 0 && (
+                    <span
+                      style={{ backgroundColor: theme.accentSoft, color: theme.accentText }}
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold"
+                    >
+                      {detectedUrls.length} URL{detectedUrls.length > 1 ? "s" : ""}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setShowAddModal(false)}
+                  style={{ color: theme.textMuted }}
+                  className="p-1 rounded hover:opacity-80"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-4 flex flex-col gap-3 text-xs">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label style={{ color: theme.textMuted }} className="text-[11px] font-medium">
+                      {t.urlsInputLabel}
+                    </label>
+                    <button
+                      onClick={async () => {
+                        const text = await navigator.clipboard?.readText().catch(() => "");
+                        if (text) setNewUrl((prev) => (prev ? `${prev}\n${text}` : text));
+                      }}
+                      style={{ color: theme.accentText }}
+                      className="text-[11px] font-medium hover:underline"
+                    >
+                      {isPt ? "Colar da área de transferência" : "Paste from clipboard"}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={newUrl}
+                    onChange={(e) => setNewUrl(e.target.value)}
+                    placeholder={"https://example.com/file1.zip\nhttps://example.com/file2.iso"}
+                    style={{
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    }}
+                    className="w-full px-3 py-2 rounded-md border text-[11.5px] font-mono outline-none resize-none flux-scroll"
+                    autoFocus
+                  />
+                </div>
+
+                {/* Save To */}
+                <div>
+                  <label style={{ color: theme.textMuted }} className="block text-[11px] font-medium mb-1">
+                    {isPt ? "Salvar em" : "Save to"}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={targetDir}
+                      onChange={(e) => setAddSaveDir(e.target.value)}
+                      style={{
+                        backgroundColor: theme.inputBg,
+                        borderColor: theme.border,
+                        color: theme.textPrimary,
+                      }}
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-md border font-mono text-[11px] outline-none"
+                    />
+                    <button
+                      onClick={async () => {
+                        if (!isTauri()) return;
+                        const picked = await invoke<string | null>("pick_download_folder").catch(() => null);
+                        if (picked) setAddSaveDir(picked);
+                      }}
+                      style={{
+                        backgroundColor: theme.btnSecondaryBg,
+                        borderColor: theme.border,
+                        color: theme.textPrimary,
+                      }}
+                      className="h-8 px-2.5 rounded-md border inline-flex items-center gap-1.5 text-[11.5px] font-medium shrink-0 leading-none"
+                    >
+                      <FolderOpen size={14} />
+                      <span>{t.browseFolder}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Connections */}
+                <div
+                  style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                  className="px-3 py-2 rounded-md border flex items-center justify-between gap-3"
+                >
+                  <span style={{ color: theme.textSecondary }} className="text-[11.5px] font-medium shrink-0">
+                    {t.connectionsLabel}
+                  </span>
+                  {settings.auto_connections ? (
+                    <span
+                      style={{ backgroundColor: theme.accentSoft, color: theme.accentText }}
+                      className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold"
+                    >
+                      Auto (AIMD)
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-2.5 flex-1 max-w-[220px]">
+                      <input
+                        type="range"
+                        min={1}
+                        max={32}
+                        value={newConnections}
+                        onChange={(e) => setNewConnections(Number(e.target.value))}
+                        className="flex-1"
+                      />
+                      <strong className="font-mono text-xs w-6 text-right">{newConnections}</strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div
+                style={{ borderColor: theme.border, backgroundColor: theme.panelBg }}
+                className="px-4 py-3 border-t flex items-center justify-between gap-2"
+              >
+                <button
+                  onClick={() => submitManual(true)}
+                  disabled={detectedUrls.length === 0}
                   style={{
-                    backgroundColor: theme.inputBg,
+                    backgroundColor: theme.btnSecondaryBg,
                     borderColor: theme.border,
                     color: theme.textPrimary,
                   }}
-                  className="w-full px-3 py-2 rounded-md border text-xs font-mono outline-none resize-none flux-scroll"
-                  autoFocus
-                />
+                  className="h-8 px-3 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 leading-none disabled:opacity-40"
+                >
+                  <Clock size={14} />
+                  <span>{isPt ? "Adicionar à fila" : "Add to Queue"}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowAddModal(false)}
+                    style={{
+                      backgroundColor: theme.btnSecondaryBg,
+                      borderColor: theme.border,
+                      color: theme.textSecondary,
+                    }}
+                    className="h-8 px-3 rounded-md border text-xs font-medium inline-flex items-center leading-none"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    onClick={() => submitManual(false)}
+                    disabled={detectedUrls.length === 0}
+                    style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                    className="h-8 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 leading-none shadow-sm disabled:opacity-40"
+                  >
+                    <Zap size={14} />
+                    <span>{t.startDownload}</span>
+                  </button>
+                </div>
               </div>
-              <div>
-                <label style={{ color: theme.textSecondary }} className="block text-xs mb-1">
-                  {t.connectionsLabel}: <strong>{newConnections}</strong>
-                </label>
-                <input
-                  type="range"
-                  min={1}
-                  max={32}
-                  value={newConnections}
-                  onChange={(e) => setNewConnections(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-            </div>
-            <div
-              style={{ borderColor: theme.border }}
-              className="px-4 py-3 border-t flex justify-end gap-2"
-            >
-              <button
-                onClick={() => setShowAddModal(false)}
-                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
-                className="px-3.5 py-1.5 rounded-md border text-xs"
-              >
-                {t.cancel}
-              </button>
-              <button
-                onClick={handleAddManualUrls}
-                style={{ backgroundColor: theme.accent }}
-                className="px-3.5 py-1.5 rounded-md text-white text-xs font-medium"
-              >
-                {t.startDownload}
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SETTINGS MODAL (Fixed 680x480px) */}
       {showSettingsModal && (

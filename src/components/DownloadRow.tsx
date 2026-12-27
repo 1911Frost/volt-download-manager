@@ -26,6 +26,7 @@ export interface DownloadRowProps {
   onRedownload: (id: string) => void;
   onOpenFolder: (path: string) => void;
   onTogglePause: (item: DownloadItem) => void;
+  isBeingDragged?: boolean;
   isDragTarget?: boolean;
   onPointerDragStart?: (id: string, clientY: number) => void;
   onPointerDragEnter?: (id: string) => void;
@@ -43,6 +44,7 @@ export const DownloadRow = React.memo(function DownloadRow({
   onRedownload,
   onOpenFolder,
   onTogglePause,
+  isBeingDragged,
   isDragTarget,
   onPointerDragStart,
   onPointerDragEnter,
@@ -84,8 +86,10 @@ export const DownloadRow = React.memo(function DownloadRow({
         borderColor: isDragTarget ? theme.accent : isSelected ? theme.accent : theme.border,
         boxShadow: isDragTarget ? `0 -2px 0 0 ${theme.accent}` : undefined,
       }}
-      className={`p-3 rounded-lg border cursor-pointer flex items-center gap-3 ${
+      className={`p-3 rounded-lg border cursor-pointer flex items-center gap-3 transition-[transform,opacity,box-shadow,border-color] duration-150 ease-out ${
         isMissing ? "opacity-75" : ""
+      } ${isBeingDragged ? "opacity-60 scale-[0.985]" : ""} ${
+        isDragTarget ? "translate-y-0.5" : ""
       }`}
     >
       <div
