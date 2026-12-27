@@ -852,7 +852,10 @@ export default function App() {
   };
 
   const handlePointerDragEnter = (id: string) => {
-    if (draggedIdRef.current && isRowDraggingRef.current && draggedIdRef.current !== id) {
+    if (!draggedIdRef.current || !isRowDraggingRef.current) return;
+    if (draggedIdRef.current === id) {
+      setDragOverId(null);
+    } else {
       setDragOverId(id);
     }
   };
@@ -1261,7 +1264,7 @@ export default function App() {
                   label: isPt ? "Baixar como Fila" : "Download as Queue",
                   onClick: handleStartQueueMode,
                   icon: <PhQueue size={16} weight="duotone" />,
-                  active: settings.max_concurrent_downloads === 1,
+                  active: false,
                   disabled: false,
                 },
                 {
@@ -2916,26 +2919,21 @@ export default function App() {
                           github.com/1911Frost/volt-download-manager
                         </button>
                       </div>
-                      <div
-                        style={{ borderColor: theme.border }}
-                        className="px-3.5 py-2.5 flex items-center justify-between"
+                    </div>
+
+                    <div className="pt-1 text-center">
+                      <button
+                        onClick={() =>
+                          isTauri() &&
+                          invoke("open_external_url", {
+                            url: "https://github.com/horst3180/arc-theme",
+                          }).catch(console.error)
+                        }
+                        style={{ color: theme.textMuted }}
+                        className="text-[11px] opacity-75 hover:opacity-100 hover:underline cursor-pointer"
                       >
-                        <span style={{ color: theme.textMuted }}>
-                          {isPt ? "Créditos de Temas" : "Theme Credits"}
-                        </span>
-                        <button
-                          onClick={() =>
-                            isTauri() &&
-                            invoke("open_external_url", {
-                              url: "https://github.com/horst3180/arc-theme",
-                            }).catch(console.error)
-                          }
-                          className="font-mono text-[11px] hover:underline cursor-pointer"
-                          style={{ color: theme.accentText }}
-                        >
-                          Arc Dark / Arc Light — horst3180
-                        </button>
-                      </div>
+                        Arc theme by horst3180
+                      </button>
                     </div>
                   </div>
                 )}

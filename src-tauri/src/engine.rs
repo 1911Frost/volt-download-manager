@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
@@ -123,6 +123,7 @@ pub struct DownloadManager {
     pub domain_limits: Arc<RwLock<HashMap<String, usize>>>,
     pub speed_limit_bps: Arc<AtomicU64>,
     pub last_emit_ms: AtomicU64,
+    pub sequential_queue_active: AtomicBool,
     pub client: reqwest::Client,
 }
 
@@ -148,6 +149,7 @@ impl DownloadManager {
             domain_limits: Arc::new(RwLock::new(initial_domain_limits)),
             speed_limit_bps: Arc::new(AtomicU64::new(initial_limit_bps)),
             last_emit_ms: AtomicU64::new(0),
+            sequential_queue_active: AtomicBool::new(false),
             client,
         }
     }
@@ -158,7 +160,11 @@ impl DownloadManager {
     }
 
     fn has_free_slot(&self) -> bool {
-        let max_c = self.settings.read().max_concurrent_downloads;
+        let max_c = if self.sequential_queue_active.load(Ordering::Relaxed) {
+            1
+        } else {
+            self.settings.read().max_concurrent_downloads
+        };
         if max_c == 0 {
             return true;
         }
@@ -171,23 +177,43 @@ impl DownloadManager {
         active < max_c
     }
 
-    /// Promotes queued downloads to active whenever concurrent slots are available (FIFO order)
+    /// Promotes queued downloads to active whenever concurrent slots are available
     pub fn pump_queue(self: &Arc<Self>, app: AppHandle) {
+        let seq_mode = self.sequential_queue_active.load(Ordering::Relaxed);
         loop {
             if !self.has_free_slot() {
                 break;
             }
-            // New downloads are inserted at index 0, so reverse-search picks the oldest queued item
+            // In sequential queue mode, strictly follow top-to-bottom visual order; otherwise FIFO
             let next_id = {
                 let list = self.downloads.read();
-                list.iter()
-                    .rev()
-                    .find(|d| d.status == "queued")
-                    .map(|d| d.id.clone())
+                if seq_mode {
+                    list.iter()
+                        .find(|d| d.status == "queued")
+                        .map(|d| d.id.clone())
+                } else {
+                    list.iter()
+                        .rev()
+                        .find(|d| d.status == "queued")
+                        .map(|d| d.id.clone())
+                }
             };
             match next_id {
                 Some(id) => self.resume_download(app.clone(), id),
-                None => break,
+                None => {
+                    // Turn off temporary sequential mode once queue is drained
+                    if seq_mode {
+                        let any_active = self
+                            .downloads
+                            .read()
+                            .iter()
+                            .any(|d| d.status == "downloading");
+                        if !any_active {
+                            self.sequential_queue_active.store(false, Ordering::Relaxed);
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
@@ -533,6 +559,7 @@ impl DownloadManager {
     }
 
     pub fn resume_all(self: &Arc<Self>, app: AppHandle) {
+        self.sequential_queue_active.store(false, Ordering::Relaxed);
         let ids: Vec<String> = self
             .downloads
             .read()
@@ -545,24 +572,34 @@ impl DownloadManager {
         }
     }
 
-    /// Starts sequential queue mode: sets concurrency to 1 and queues all paused/errored items to run 1-by-1
+    /// One-shot sequential queue runner: downloads paused/errored/missing-file items 1-by-1 in visual order,
+    /// skipping intact completed files without permanently changing max_concurrent_downloads.
     pub fn start_queue_mode(self: &Arc<Self>, app: AppHandle) {
-        {
-            let mut s = self.settings.write();
-            s.max_concurrent_downloads = 1;
-            self.db.save_settings(&s);
-        }
+        self.sequential_queue_active.store(true, Ordering::Relaxed);
         {
             let mut list = self.downloads.write();
             for item in list.iter_mut() {
+                if item.status == "completed" {
+                    let missing = item.file_missing || !Path::new(&item.save_path).exists();
+                    if missing {
+                        item.segments.clear();
+                        item.downloaded = 0;
+                        item.speed = 0;
+                        item.file_missing = false;
+                        item.status = "queued".into();
+                        Self::push_log(item, "File missing on disk — queued for automatic redownload.");
+                        self.db.save_download(item);
+                    }
+                    continue;
+                }
                 if item.status == "paused" || item.status == "error" {
                     item.status = "queued".into();
+                    item.speed = 0;
+                    Self::push_log(item, "Queued for sequential download.");
                     self.db.save_download(item);
                 }
             }
         }
-        let updated_settings = self.settings.read().clone();
-        let _ = app.emit("settings-updated", updated_settings);
         self.emit_state(&app);
         self.pump_queue(app);
     }
