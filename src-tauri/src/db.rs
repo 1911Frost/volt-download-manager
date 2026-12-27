@@ -68,9 +68,6 @@ impl Database {
                             seg.speed = 0;
                         }
                     }
-                    if item.status == "completed" {
-                        item.file_missing = !std::path::Path::new(&item.save_path).exists();
-                    }
                     items.push(item);
                 }
             }

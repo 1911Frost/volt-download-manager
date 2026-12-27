@@ -315,37 +315,49 @@ async fn compute_file_sha256(path: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(target_os = "windows")]
+extern "system" {
+    fn GetDiskFreeSpaceExW(
+        lp_directory_name: *const u16,
+        lp_free_bytes_available_to_caller: *mut u64,
+        lp_total_number_of_bytes: *mut u64,
+        lp_total_number_of_free_bytes: *mut u64,
+    ) -> i32;
+}
+
 #[tauri::command]
 async fn get_disk_free_space(path: String) -> Option<u64> {
-    tokio::task::spawn_blocking(move || {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            let drive = path
-                .chars()
-                .next()
-                .filter(|c| c.is_ascii_alphabetic())
-                .unwrap_or('C');
-            let ps_cmd = format!("(Get-PSDrive -Name '{}').Free", drive);
-            let out = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", &ps_cmd])
-                .creation_flags(0x08000000)
-                .output()
-                .ok()?;
-            if !out.status.success() {
-                return None;
-            }
-            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = path;
+    #[cfg(target_os = "windows")]
+    {
+        let drive = path
+            .chars()
+            .next()
+            .filter(|c| c.is_ascii_alphabetic())
+            .unwrap_or('C');
+        let root = format!("{}:\\\0", drive);
+        let wide: Vec<u16> = root.encode_utf16().collect();
+        let mut free_available: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut total_free: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_available,
+                &mut total_bytes,
+                &mut total_free,
+            )
+        };
+        if ok != 0 {
+            Some(free_available)
+        } else {
             None
         }
-    })
-    .await
-    .ok()
-    .flatten()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 #[tauri::command]

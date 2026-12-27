@@ -3,74 +3,202 @@
   <head>
     <meta charset="UTF-8" />
     <style>
-      body {
-        width: 240px;
+      * {
+        box-sizing: border-box;
         margin: 0;
-        padding: 14px;
-        font-family: "Segoe UI", system-ui, sans-serif;
-        font-size: 13px;
-        background: #ffffff;
-        color: #1a1a1a;
+        padding: 0;
       }
-      .header {
+      body {
+        width: 286px;
+        font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+        font-size: 12.5px;
+        background: #14171f;
+        color: #eef2f6;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+        background: #10131a;
+        border-bottom: 1px solid #242936;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .brand img {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+      }
+      .brand-name {
+        font-weight: 700;
+        font-size: 13.5px;
+        letter-spacing: -0.02em;
+      }
+      .ver {
+        font-family: ui-monospace, monospace;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #38bdf8;
+        background: rgba(56, 189, 248, 0.14);
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+      .body {
+        padding: 12px 14px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .status-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 11px;
+        border-radius: 8px;
+        background: #1a1e28;
+        border: 1px solid #262c3a;
+      }
+      .status-left {
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-bottom: 12px;
-      }
-      .header img {
-        width: 20px;
-        height: 20px;
-        border-radius: 4px;
-      }
-      .title {
-        font-weight: 600;
-        font-size: 14px;
-      }
-      .status {
-        display: flex;
-        align-items: center;
-        gap: 6px;
+        font-weight: 500;
         font-size: 12px;
-        padding: 8px 10px;
-        border-radius: 6px;
-        background: #f3f3f3;
-        margin-bottom: 12px;
       }
       .dot {
         width: 8px;
         height: 8px;
         border-radius: 50%;
         background: #ef4444;
+        box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
       }
       .dot.online {
         background: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
       }
-      label {
+      .toggles {
+        display: flex;
+        flex-direction: column;
+        border-radius: 8px;
+        background: #1a1e28;
+        border: 1px solid #262c3a;
+        overflow: hidden;
+      }
+      .row {
         display: flex;
         align-items: center;
-        gap: 8px;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 11px;
         cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      .row:hover {
+        background: #202533;
+      }
+      .row + .row {
+        border-top: 1px solid #262c3a;
+      }
+      .row-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .row-title {
+        font-size: 12px;
+        font-weight: 500;
+        color: #eef2f6;
+      }
+      .row-sub {
+        font-size: 10.5px;
+        color: #8b96a9;
+      }
+      /* Clean CSS Switch */
+      .switch {
+        position: relative;
+        width: 34px;
+        height: 19px;
+        flex-shrink: 0;
+      }
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+      .slider {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: #313849;
+        transition: background 0.16s ease;
+      }
+      .slider::before {
+        content: "";
+        position: absolute;
+        width: 13px;
+        height: 13px;
+        left: 3px;
+        top: 3px;
+        border-radius: 50%;
+        background: #ffffff;
+        transition: transform 0.16s ease;
+      }
+      .switch input:checked + .slider {
+        background: #2589f5;
+      }
+      .switch input:checked + .slider::before {
+        transform: translateX(15px);
       }
     </style>
   </head>
   <body>
-    <div class="header">
-      <img src="icons/icon48.png" alt="VoltDM" />
-      <span class="title">VoltDM Integration</span>
+    <div class="top">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="VoltDM" />
+        <span class="brand-name">VoltDM</span>
+      </div>
+      <span class="ver">v1.3.0</span>
     </div>
-    <div class="status">
-      <span id="dot" class="dot"></span>
-      <span id="statusText">Checking VoltDM...</span>
+
+    <div class="body">
+      <div class="status-card">
+        <div class="status-left">
+          <span id="dot" class="dot"></span>
+          <span id="statusText">Checking VoltDM...</span>
+        </div>
+      </div>
+
+      <div class="toggles">
+        <label class="row">
+          <div class="row-text">
+            <span class="row-title">Auto-capture downloads</span>
+            <span class="row-sub">Send browser downloads to VoltDM</span>
+          </div>
+          <span class="switch">
+            <input type="checkbox" id="toggleCapture" checked />
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="row">
+          <div class="row-text">
+            <span class="row-title">Floating video/MP3 button</span>
+            <span class="row-sub">Show overlay on web video players</span>
+          </div>
+          <span class="switch">
+            <input type="checkbox" id="toggleVideoBtn" checked />
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
     </div>
-    <label style="margin-bottom: 8px;">
-      <input type="checkbox" id="toggleCapture" checked />
-      Auto-capture all downloads
-    </label>
-    <label>
-      <input type="checkbox" id="toggleVideoBtn" checked />
-      Floating video/MP3 button
-    </label>
+
     <script src="popup.js"></script>
   </body>
 </html>
