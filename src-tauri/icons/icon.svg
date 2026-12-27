@@ -19,22 +19,23 @@
     </linearGradient>
 
     <filter id="arrowGlow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="0" stdDeviation="12" flood-color="#FFFFFF" flood-opacity="0.35"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="10" flood-color="#FFFFFF" flood-opacity="0.32"/>
     </filter>
   </defs>
 
-  <!-- Full-bleed Obsidian Squircle for crisp, full-size Windows 11 Taskbar appearance -->
+  <!-- Full-bleed Obsidian Squircle with Specular White Rim Glow -->
   <rect x="8" y="8" width="496" height="496" rx="116" ry="116" fill="url(#bgBlack)"/>
   <rect x="8" y="8" width="496" height="496" rx="116" ry="116" fill="url(#topSheen)"/>
   <rect x="13" y="13" width="486" height="486" rx="111" ry="111" fill="none" stroke="url(#rimGlow)" stroke-width="10"/>
 
-  <!-- Bold, Clean Pure-White Downward Arrow with Subtle Edge Glow -->
-  <g filter="url(#arrowGlow)">
-    <path d="M 256 106 L 256 356"
-          fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round"/>
-    <path d="M 140 248 L 256 364 L 372 248"
-          fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 132 414 L 380 414"
-          fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round" opacity="0.92"/>
+  <!-- Official VoltDM Segmented Arrow (Pure White, scaled up cleanly to fill full-bleed icon) -->
+  <g filter="url(#arrowGlow)" transform="translate(256 256) scale(1.16) translate(-256 -256)">
+    <rect x="181" y="114" width="26" height="42" rx="7" fill="#FFFFFF"/>
+    <rect x="243" y="114" width="26" height="82" rx="7" fill="#FFFFFF"/>
+    <rect x="305" y="114" width="26" height="102" rx="7" fill="#FFFFFF"/>
+    <path d="M 194 184 L 194 286 L 140 286 L 256 396 L 372 286 L 318 286 L 318 244"
+          fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 256 224 L 256 392"
+          fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round"/>
   </g>
 </svg>
