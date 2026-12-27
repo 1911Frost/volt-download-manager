@@ -249,7 +249,7 @@ pub fn start_media_download(
             .arg("-N")
             .arg("8")
             .arg("--http-chunk-size")
-            .arg("16M")
+            .arg("9M")
             .arg("--progress-template")
             .arg("download:VOLTDM_PROG:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s")
             .arg("--print")
