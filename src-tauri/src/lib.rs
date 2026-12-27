@@ -172,6 +172,8 @@ fn add_download(
     known_size: Option<u64>,
     duplicate_action: Option<String>,
     start_queued: Option<bool>,
+    save_dir_override: Option<String>,
+    open_when_done: Option<bool>,
 ) -> Result<DownloadItem, String> {
     state.manager.add_download_fast(
         app,
@@ -184,6 +186,8 @@ fn add_download(
         known_size,
         duplicate_action,
         start_queued,
+        save_dir_override,
+        open_when_done,
     )
 }
 
@@ -248,6 +252,16 @@ fn pause_all(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 fn resume_all(app: AppHandle, state: State<'_, AppState>) {
     state.manager.resume_all(app);
+}
+
+#[tauri::command]
+fn start_queue_mode(app: AppHandle, state: State<'_, AppState>) {
+    state.manager.start_queue_mode(app);
+}
+
+#[tauri::command]
+fn reorder_downloads(app: AppHandle, state: State<'_, AppState>, from_id: String, to_id: String) {
+    state.manager.reorder_downloads(&app, &from_id, &to_id);
 }
 
 #[tauri::command]
@@ -657,6 +671,8 @@ pub fn run() {
             check_missing_files,
             pause_all,
             resume_all,
+            start_queue_mode,
+            reorder_downloads,
             get_media_tools_status,
             add_media_download,
             compute_file_sha256,

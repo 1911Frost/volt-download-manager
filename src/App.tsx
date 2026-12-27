@@ -7,6 +7,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadRow } from "./components/DownloadRow";
 import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadModal";
+import { CaptureModal, CaptureConfirmOptions } from "./components/CaptureModal";
 import { ChecksumVerifier } from "./components/ChecksumVerifier";
 import { TotalSpeedCard } from "./components/TotalSpeedCard";
 import {
@@ -22,6 +23,7 @@ import {
   CaretDown as PhCaretDown,
   Copy as PhCopy,
   Check as PhCheck,
+  Queue as PhQueue,
 } from "@phosphor-icons/react";
 import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
@@ -161,8 +163,9 @@ export default function App() {
   const [newConnections, setNewConnections] = useState(16);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
-    "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
+    "engine" | "speed" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
+  const draggedIdRef = useRef<string | null>(null);
   const [appVersion, setAppVersion] = useState("1.3.0");
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
@@ -370,7 +373,9 @@ export default function App() {
     item: CapturedDownload,
     conns: number,
     duplicateAction?: "rename" | "overwrite",
-    startQueued = false
+    startQueued = false,
+    saveDirOverride?: string,
+    openWhenDone = false
   ) => {
     if (!isTauri()) return;
     try {
@@ -384,6 +389,8 @@ export default function App() {
         knownSize: item.file_size ?? null,
         duplicateAction: duplicateAction ?? null,
         startQueued,
+        saveDirOverride: saveDirOverride ?? null,
+        openWhenDone,
       });
       setSelectedIds([created.id]); setLastClickedId(created.id);
     } catch (err) {
@@ -784,12 +791,35 @@ export default function App() {
     invoke("open_this_pc").catch(console.error);
   };
 
-  const handleQueueAllCaptured = async () => {
+  const handleStartQueueMode = () => {
+    if (!isTauri()) return;
+    invoke("start_queue_mode").catch(console.error);
+  };
+
+  const handleDropOnItem = (targetId: string) => {
+    const fromId = draggedIdRef.current;
+    draggedIdRef.current = null;
+    if (!fromId || fromId === targetId || !isTauri()) return;
+    invoke("reorder_downloads", { fromId, toId: targetId }).catch(console.error);
+  };
+
+  const handleCaptureConfirm = async (opts: CaptureConfirmOptions, startQueued: boolean) => {
     const queue = [...capturedQueue];
     setCapturedQueue([]);
+    if (opts.rememberCategoryFolder && opts.saveDir) {
+      const updatedMap = { ...(settings.category_folders ?? {}), [opts.category]: opts.saveDir };
+      await updateSettings({ category_folders: updatedMap });
+    }
     const conns = settings.auto_connections ? 0 : settings.default_connections;
     for (const item of queue) {
-      await startDownloadImmediate(item, conns, undefined, true);
+      await startDownloadImmediate(
+        item,
+        conns,
+        undefined,
+        startQueued,
+        opts.saveDir,
+        opts.openWhenDone
+      );
     }
   };
 
@@ -1175,6 +1205,30 @@ export default function App() {
                 <Play size={14} />
               </button>
               <button
+                onClick={handleStartQueueMode}
+                title={
+                  isPt
+                    ? "Iniciar modo fila (baixa 1 arquivo por vez na ordem)"
+                    : "Start queue mode (downloads 1 file at a time in order)"
+                }
+                aria-label={isPt ? "Modo fila" : "Queue mode"}
+                style={{
+                  backgroundColor:
+                    settings.max_concurrent_downloads === 1
+                      ? theme.accentSoft
+                      : theme.btnSecondaryBg,
+                  borderColor:
+                    settings.max_concurrent_downloads === 1 ? theme.accent : theme.border,
+                  color:
+                    settings.max_concurrent_downloads === 1
+                      ? theme.accentText
+                      : theme.textPrimary,
+                }}
+                className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+              >
+                <PhQueue size={15} weight="duotone" />
+              </button>
+              <button
                 onClick={handlePauseAll}
                 title={t.pauseAll}
                 aria-label={t.pauseAll}
@@ -1290,6 +1344,10 @@ export default function App() {
                         onRedownload={handleRedownload}
                         onOpenFolder={handleOpenFolder}
                         onTogglePause={handleTogglePause}
+                        onDragStartItem={(id) => {
+                          draggedIdRef.current = id;
+                        }}
+                        onDropOnItem={handleDropOnItem}
                       />
                     </div>
                   );
@@ -1663,7 +1721,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       setShowLimitMenu(false);
-                      setSettingsTab("engine");
+                      setSettingsTab("speed");
                       setShowSettingsModal(true);
                     }}
                     style={{ color: theme.textSecondary }}
@@ -1829,8 +1887,9 @@ export default function App() {
               >
                 {[
                   { id: "engine", label: t.tabEngine, icon: Sliders },
+                  { id: "speed", label: isPt ? "Limite de Velocidade" : "Speed Limit", icon: Activity },
                   { id: "browser", label: t.tabBrowser, icon: Puzzle },
-                  { id: "folder", label: t.tabFolder, icon: Folder },
+                  { id: "folder", label: isPt ? "Pastas" : "Folders", icon: Folder },
                   { id: "hotkeys", label: t.tabHotkeys, icon: Keyboard },
                   { id: "themes", label: t.tabThemes, icon: Palette },
                   { id: "language", label: t.tabLanguage, icon: Globe },
@@ -2086,10 +2145,72 @@ export default function App() {
                   </div>
                 )}
 
+                {settingsTab === "speed" && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <h3 className="font-semibold text-sm">
+                        {isPt ? "Limite de Velocidade" : "Speed Limit"}
+                      </h3>
+                      <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                        {isPt
+                          ? "Controle a largura de banda máxima usada pelo VoltDM (0 = sem limite)."
+                          : "Control the maximum bandwidth used by VoltDM (0 = unlimited)."}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { val: 0, label: isPt ? "Sem limite" : "Unlimited" },
+                        { val: 1, label: "1.0 MB/s" },
+                        { val: 2, label: "2.0 MB/s" },
+                        { val: 5, label: "5.0 MB/s" },
+                        { val: 10, label: "10.0 MB/s" },
+                        { val: 25, label: "25.0 MB/s" },
+                      ].map((p) => {
+                        const active = settings.speed_limit_mbps === p.val;
+                        return (
+                          <button
+                            key={p.val}
+                            onClick={() => updateSettings({ speed_limit_mbps: p.val })}
+                            style={{
+                              backgroundColor: active ? theme.accentSoft : theme.cardBg,
+                              borderColor: active ? theme.accent : theme.border,
+                              color: active ? theme.accentText : theme.textPrimary,
+                            }}
+                            className="px-3 py-2 rounded-md border text-xs font-mono font-medium hover:opacity-90"
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs mb-1.5">
+                        {isPt ? "Limite personalizado (MB/s)" : "Custom speed limit (MB/s)"}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={settings.speed_limit_mbps}
+                        onChange={(e) =>
+                          updateSettings({ speed_limit_mbps: Math.max(0, Number(e.target.value)) })
+                        }
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full px-3 py-1.5 rounded-md border text-xs font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {settingsTab === "folder" && (
                   <div className="flex flex-col gap-4">
                     <div>
-                      <h3 className="font-semibold text-sm">{t.folderTitle}</h3>
+                      <h3 className="font-semibold text-sm">{isPt ? "Pastas" : "Folders"}</h3>
                       <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
                         {t.folderDesc}
                       </p>
@@ -2119,7 +2240,26 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        onClick={() => {
+                          const allSame: Record<string, string> = {};
+                          ["programs", "archives", "videos", "music", "images", "documents", "other"].forEach(
+                            (k) => {
+                              allSame[k] = settings.save_directory;
+                            }
+                          );
+                          updateSettings({ category_folders: allSame });
+                        }}
+                        style={{
+                          backgroundColor: theme.accentSoft,
+                          borderColor: theme.accent,
+                          color: theme.accentText,
+                        }}
+                        className="px-3 py-1.5 rounded-md border text-xs font-medium"
+                      >
+                        {isPt ? "Aplicar padrão a todas as categorias" : "Apply default to all categories"}
+                      </button>
                       <button
                         onClick={handleResetDefaultFolder}
                         style={{
@@ -2144,6 +2284,73 @@ export default function App() {
                         <FolderOpen size={13} />
                         {t.openCurrentFolder}
                       </button>
+                    </div>
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      <div style={{ color: theme.textMuted }} className="text-[11px] font-semibold uppercase tracking-wider">
+                        {isPt ? "Pastas por Categoria" : "Folders by Category"}
+                      </div>
+                      {(
+                        [
+                          { id: "programs", label: t.programs },
+                          { id: "archives", label: t.archives },
+                          { id: "videos", label: t.videos },
+                          { id: "music", label: t.music },
+                          { id: "images", label: isPt ? "Imagens" : "Images" },
+                          { id: "documents", label: t.documents },
+                          { id: "other", label: isPt ? "Outros" : "Other" },
+                        ] as const
+                      ).map((cat) => {
+                        const val = settings.category_folders?.[cat.id] || settings.save_directory;
+                        return (
+                          <div key={cat.id} className="flex items-center gap-2">
+                            <span className="w-24 text-xs flex items-center gap-1.5 shrink-0">
+                              {getCategoryIcon(cat.id)}
+                              <span className="truncate">{cat.label}</span>
+                            </span>
+                            <input
+                              type="text"
+                              value={val}
+                              onChange={(e) =>
+                                updateSettings({
+                                  category_folders: {
+                                    ...(settings.category_folders ?? {}),
+                                    [cat.id]: e.target.value,
+                                  },
+                                })
+                              }
+                              style={{
+                                backgroundColor: theme.inputBg,
+                                borderColor: theme.border,
+                                color: theme.textPrimary,
+                              }}
+                              className="flex-1 min-w-0 px-2.5 py-1 rounded-md border text-[11px] font-mono outline-none"
+                            />
+                            <button
+                              onClick={async () => {
+                                if (!isTauri()) return;
+                                const picked = await invoke<string | null>("pick_download_folder").catch(() => null);
+                                if (picked) {
+                                  updateSettings({
+                                    category_folders: {
+                                      ...(settings.category_folders ?? {}),
+                                      [cat.id]: picked,
+                                    },
+                                  });
+                                }
+                              }}
+                              style={{
+                                backgroundColor: theme.btnSecondaryBg,
+                                borderColor: theme.border,
+                                color: theme.textPrimary,
+                              }}
+                              className="px-2 py-1 rounded-md border text-[11px] shrink-0"
+                            >
+                              ...
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2457,116 +2664,17 @@ export default function App() {
 
       {/* BROWSER CAPTURE QUEUE MODAL */}
       {capturedQueue.length > 0 && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div
-            style={{ backgroundColor: theme.modalBg, borderColor: theme.borderStrong }}
-            className="w-[500px] max-h-[80vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
-          >
-            <div
-              style={{ borderColor: theme.border }}
-              className="px-4 py-3 border-b flex items-center justify-between shrink-0"
-            >
-              <div>
-                <div className="font-semibold text-sm flex items-center gap-2">
-                  <Puzzle size={15} className="text-emerald-500" />
-                  <span>
-                    {capturedQueue.length === 1 ? t.captureTitle : t.captureQueueTitle}
-                  </span>
-                  {capturedQueue.length > 1 && (
-                    <span
-                      style={{ backgroundColor: theme.accentSoft, color: theme.accentText }}
-                      className="px-2 py-0.5 rounded-full text-[11px] font-mono"
-                    >
-                      {capturedQueue.length} {t.pendingCount}
-                    </span>
-                  )}
-                </div>
-                <div style={{ color: theme.textMuted }} className="text-[11px]">
-                  {t.captureSubtitle}
-                </div>
-              </div>
-              <button onClick={() => setCapturedQueue([])}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="p-4 flex flex-col gap-2.5 overflow-y-auto flux-scroll">
-              {capturedQueue.map((item, idx) => (
-                <div
-                  key={`${item.url}-${idx}`}
-                  style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
-                  className="p-3 rounded-lg border flex flex-col gap-1.5 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <strong className="truncate">{item.filename || "download.bin"}</strong>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span style={{ color: theme.textMuted }} className="font-mono text-[11px]">
-                        {item.file_size ? formatBytes(item.file_size) : t.unknownSize}
-                      </span>
-                      {capturedQueue.length > 1 && (
-                        <>
-                          <button
-                            onClick={() => handleConfirmSingleCaptured(idx)}
-                            style={{ backgroundColor: theme.accent }}
-                            className="px-2 py-0.5 rounded text-white text-[11px] font-medium"
-                          >
-                            {t.startDownload}
-                          </button>
-                          <button
-                            onClick={() =>
-                              setCapturedQueue((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            style={{ color: theme.textMuted }}
-                            className="p-0.5 hover:text-red-500"
-                            title={t.ignore}
-                          >
-                            <X size={13} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
-                    className="p-1.5 rounded border font-mono text-[10.5px] break-all max-h-14 overflow-y-auto flux-scroll"
-                  >
-                    {item.url}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div
-              style={{ borderColor: theme.border }}
-              className="px-4 py-3 border-t flex justify-end gap-2 shrink-0"
-            >
-              <button
-                onClick={() => setCapturedQueue([])}
-                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border }}
-                className="px-3 py-1.5 rounded-md border text-xs font-medium"
-              >
-                {capturedQueue.length === 1 ? t.ignore : t.ignoreAll}
-              </button>
-              <button
-                onClick={handleQueueAllCaptured}
-                style={{ backgroundColor: theme.btnSecondaryBg, borderColor: theme.border, color: theme.textPrimary }}
-                className="px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5"
-              >
-                <Clock size={13} />
-                {isPt ? "Adicionar à fila" : "Add to Queue"}
-              </button>
-              <button
-                onClick={handleConfirmAllCaptured}
-                style={{ backgroundColor: theme.accent }}
-                className="px-3.5 py-1.5 rounded-md text-white text-xs font-semibold"
-              >
-                {capturedQueue.length === 1
-                  ? t.downloadNow
-                  : `${t.downloadAll} (${capturedQueue.length})`}
-              </button>
-            </div>
-          </div>
-        </div>
+        <CaptureModal
+          queue={capturedQueue}
+          defaultSaveDir={settings.save_directory}
+          categoryFolders={settings.category_folders ?? {}}
+          theme={theme}
+          isPt={isPt}
+          getCategoryIcon={getCategoryIcon}
+          onIgnoreAll={() => setCapturedQueue([])}
+          onAddToQueue={(opts) => handleCaptureConfirm(opts, true)}
+          onDownloadNow={(opts) => handleCaptureConfirm(opts, false)}
+        />
       )}
 
       {/* DUPLICATE DOWNLOAD MODAL (IDM-STYLE) */}

@@ -104,6 +104,7 @@ export interface AppSettings {
   max_concurrent_downloads?: number;
   enable_video_downloads?: boolean;
   on_queue_complete?: "none" | "close" | "sleep" | "shutdown";
+  category_folders?: Record<string, string>;
   hotkeys?: HotkeysConfig;
 }
 

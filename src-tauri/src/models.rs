@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub struct DownloadItem {
     pub created_at: String,
     #[serde(default)]
     pub file_missing: bool,
+    #[serde(default)]
+    pub open_when_done: bool,
 }
 
 fn hk_remove() -> String { "Delete".into() }
@@ -136,6 +139,8 @@ pub struct AppSettings {
     #[serde(default = "default_on_queue_complete")]
     pub on_queue_complete: String, // "none" | "close" | "sleep" | "shutdown"
     #[serde(default)]
+    pub category_folders: HashMap<String, String>,
+    #[serde(default)]
     pub hotkeys: HotkeysConfig,
 }
 
@@ -163,6 +168,7 @@ impl Default for AppSettings {
             max_concurrent_downloads: 3,
             enable_video_downloads: true,
             on_queue_complete: "none".into(),
+            category_folders: HashMap::new(),
             hotkeys: HotkeysConfig::default(),
         }
     }

@@ -26,6 +26,8 @@ export interface DownloadRowProps {
   onRedownload: (id: string) => void;
   onOpenFolder: (path: string) => void;
   onTogglePause: (item: DownloadItem) => void;
+  onDragStartItem?: (id: string) => void;
+  onDropOnItem?: (targetId: string) => void;
 }
 
 export const DownloadRow = React.memo(function DownloadRow({
@@ -40,6 +42,8 @@ export const DownloadRow = React.memo(function DownloadRow({
   onRedownload,
   onOpenFolder,
   onTogglePause,
+  onDragStartItem,
+  onDropOnItem,
 }: DownloadRowProps) {
   const isMissing = Boolean(item.file_missing && item.status === "completed");
   const pct =
@@ -63,6 +67,13 @@ export const DownloadRow = React.memo(function DownloadRow({
 
   return (
     <div
+      draggable
+      onDragStart={() => onDragStartItem?.(item.id)}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDropOnItem?.(item.id);
+      }}
       onClick={(e) => onClick(e, item)}
       onDoubleClick={() => onDoubleClick(item)}
       onContextMenu={(e) => onContextMenu(e, item)}

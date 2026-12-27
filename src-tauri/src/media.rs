@@ -159,6 +159,7 @@ pub fn start_media_download(
         }],
         created_at: Local::now().to_rfc3339(),
         file_missing: false,
+        open_when_done: false,
     };
 
     let item_id = item.id.clone();

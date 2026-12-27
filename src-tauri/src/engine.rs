@@ -370,14 +370,26 @@ impl DownloadManager {
         known_size: Option<u64>,
         duplicate_action: Option<String>, // None | "rename" | "overwrite"
         start_queued: Option<bool>,
+        save_dir_override: Option<String>,
+        open_when_done: Option<bool>,
     ) -> Result<DownloadItem, String> {
         let parsed = Url::parse(&url_str).map_err(|e| format!("Invalid URL: {}", e))?;
         let domain = parsed.host_str().unwrap_or("unknown").to_string();
 
-        let save_dir = PathBuf::from(&self.settings.read().save_directory);
-        std::fs::create_dir_all(&save_dir).map_err(|e| e.to_string())?;
-
         let mut filename = Self::extract_filename_from_url(&url_str, filename_override.as_deref());
+        let category = categorize_filename(&filename);
+
+        let save_dir = {
+            let s = self.settings.read();
+            if let Some(dir) = save_dir_override.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                PathBuf::from(dir)
+            } else if let Some(cat_dir) = s.category_folders.get(&category).filter(|d| !d.trim().is_empty()) {
+                PathBuf::from(cat_dir)
+            } else {
+                PathBuf::from(&s.save_directory)
+            }
+        };
+        std::fs::create_dir_all(&save_dir).map_err(|e| e.to_string())?;
 
         if duplicate_action.as_deref() == Some("rename") {
             filename = self.make_unique_filename(&save_dir, &filename);
@@ -431,6 +443,7 @@ impl DownloadManager {
             logs: vec![],
             created_at: Local::now().to_rfc3339(),
             file_missing: false,
+            open_when_done: open_when_done.unwrap_or(false),
         };
 
         Self::push_log(
@@ -530,6 +543,46 @@ impl DownloadManager {
         for id in ids {
             self.resume_download(app.clone(), id);
         }
+    }
+
+    /// Starts sequential queue mode: sets concurrency to 1 and queues all paused/errored items to run 1-by-1
+    pub fn start_queue_mode(self: &Arc<Self>, app: AppHandle) {
+        {
+            let mut s = self.settings.write();
+            s.max_concurrent_downloads = 1;
+            self.db.save_settings(&s);
+        }
+        {
+            let mut list = self.downloads.write();
+            for item in list.iter_mut() {
+                if item.status == "paused" || item.status == "error" {
+                    item.status = "queued".into();
+                    self.db.save_download(item);
+                }
+            }
+        }
+        let updated_settings = self.settings.read().clone();
+        let _ = app.emit("settings-updated", updated_settings);
+        self.emit_state(&app);
+        self.pump_queue(app);
+    }
+
+    /// Reorders a download item in the list (for drag-and-drop queue ordering)
+    pub fn reorder_downloads(&self, app: &AppHandle, from_id: &str, to_id: &str) {
+        if from_id == to_id {
+            return;
+        }
+        let mut list = self.downloads.write();
+        let Some(from_idx) = list.iter().position(|d| d.id == from_id) else {
+            return;
+        };
+        let Some(to_idx) = list.iter().position(|d| d.id == to_id) else {
+            return;
+        };
+        let item = list.remove(from_idx);
+        list.insert(to_idx, item);
+        drop(list);
+        self.emit_state(app);
     }
 
     pub fn resume_download(self: &Arc<Self>, app: AppHandle, id: String) {
@@ -1229,6 +1282,7 @@ impl DownloadManager {
         self.tokens.write().remove(&id);
 
         // Finalize status
+        let mut open_path_on_done: Option<String> = None;
         {
             let mut list = self.downloads.write();
             if let Some(item) = list.iter_mut().find(|d| d.id == id) {
@@ -1256,6 +1310,9 @@ impl DownloadManager {
                     if item.total_size > 0 {
                         item.downloaded = item.total_size;
                     }
+                    if item.open_when_done {
+                        open_path_on_done = Some(item.save_path.clone());
+                    }
                     Self::push_log(
                         item,
                         "Download completed! Direct offset write verified (Zero Merge Freeze).",
@@ -1266,6 +1323,16 @@ impl DownloadManager {
                     Self::push_log(item, "Transfer interrupted. Click Resume to continue from where it stopped.");
                 }
                 self.db.save_download(item);
+            }
+        }
+        if let Some(path) = open_path_on_done {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &path])
+                    .creation_flags(0x08000000)
+                    .spawn();
             }
         }
         self.emit_state(&app);
