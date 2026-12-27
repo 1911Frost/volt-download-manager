@@ -113,6 +113,32 @@ pub async fn ensure_yt_dlp(client: &reqwest::Client) -> Result<PathBuf, String> 
     Ok(target)
 }
 
+/// Downloads static ffmpeg.exe on-demand into %LOCALAPPDATA%\VoltDM\tools\ (one-time setup when using Video/MP3)
+pub async fn ensure_ffmpeg(client: &reqwest::Client) -> Result<PathBuf, String> {
+    if let Some(existing) = resolve_ffmpeg() {
+        return Ok(existing);
+    }
+    let dir = tools_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+    let url = "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-win32-x64";
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download ffmpeg: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("ffmpeg download HTTP error: {}", e))?;
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read ffmpeg binary: {}", e))?;
+    std::fs::write(&target, &bytes).map_err(|e| format!("Failed to save ffmpeg: {}", e))?;
+    Ok(target)
+}
+
 /// Starts a Video or MP3 download via yt-dlp and integrates it into VoltDM's download list with live progress
 pub fn start_media_download(
     manager: Arc<DownloadManager>,
@@ -200,7 +226,18 @@ pub fn start_media_download(
             .to_string_lossy()
             .to_string();
 
-        let ffmpeg_path = resolve_ffmpeg();
+        let ffmpeg_path = if let Some(ff) = resolve_ffmpeg() {
+            Some(ff)
+        } else {
+            push_media_log(&manager, &app, &item_id, "Downloading ffmpeg on-demand (one-time setup for MP4/MP3 merging)...");
+            match ensure_ffmpeg(&manager.client).await {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    push_media_log(&manager, &app, &item_id, &format!("ffmpeg setup warning: {}", e));
+                    None
+                }
+            }
+        };
         let has_ffmpeg = ffmpeg_path.is_some();
 
         let mut cmd = Command::new(&yt_dlp);
@@ -225,67 +262,50 @@ pub fn start_media_download(
                 if has_ffmpeg {
                     cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "320K"]);
                 } else {
-                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
+                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best"]);
                 }
             }
             "mp3_192" => {
                 if has_ffmpeg {
                     cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "192K"]);
                 } else {
-                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
+                    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best"]);
                 }
             }
             "m4a" => {
-                cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio"]);
+                cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best"]);
             }
             "1080p" => {
-                if has_ffmpeg {
-                    cmd.args([
-                        "-f",
-                        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-                        "--merge-output-format",
-                        "mp4",
-                    ]);
-                } else {
-                    // Single muxed stream (video + audio together) — avoids unmerged leftover .m4a
-                    cmd.args(["-f", "best[height<=1080][ext=mp4]/best[ext=mp4]/best"]);
-                }
+                cmd.args([
+                    "-f",
+                    "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+                    "--merge-output-format",
+                    "mp4",
+                ]);
             }
             "720p" => {
-                if has_ffmpeg {
-                    cmd.args([
-                        "-f",
-                        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
-                        "--merge-output-format",
-                        "mp4",
-                    ]);
-                } else {
-                    cmd.args(["-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best"]);
-                }
+                cmd.args([
+                    "-f",
+                    "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+                    "--merge-output-format",
+                    "mp4",
+                ]);
             }
             "480p" => {
-                if has_ffmpeg {
-                    cmd.args([
-                        "-f",
-                        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best",
-                        "--merge-output-format",
-                        "mp4",
-                    ]);
-                } else {
-                    cmd.args(["-f", "best[height<=480][ext=mp4]/best[ext=mp4]/best"]);
-                }
+                cmd.args([
+                    "-f",
+                    "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+                    "--merge-output-format",
+                    "mp4",
+                ]);
             }
             _ => {
-                if has_ffmpeg {
-                    cmd.args([
-                        "-f",
-                        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                        "--merge-output-format",
-                        "mp4",
-                    ]);
-                } else {
-                    cmd.args(["-f", "best[ext=mp4]/best"]);
-                }
+                cmd.args([
+                    "-f",
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+                    "--merge-output-format",
+                    "mp4",
+                ]);
             }
         }
 
@@ -409,6 +429,21 @@ fn parse_yt_dlp_percent(line: &str) -> Option<f64> {
     let prefix = &line[..idx];
     let num_str = prefix.split_whitespace().last()?;
     num_str.parse::<f64>().ok()
+}
+
+fn push_media_log(manager: &DownloadManager, app: &AppHandle, id: &str, msg: &str) {
+    let mut list = manager.downloads.write();
+    if let Some(it) = list.iter_mut().find(|d| d.id == id) {
+        it.logs.insert(
+            0,
+            crate::models::LogEntry {
+                time: Local::now().format("%H:%M:%S").to_string(),
+                msg: msg.to_string(),
+            },
+        );
+    }
+    drop(list);
+    manager.emit_state(app);
 }
 
 fn mark_media_failed(manager: &DownloadManager, app: &AppHandle, id: &str, msg: &str) {
