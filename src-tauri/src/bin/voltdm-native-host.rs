@@ -5,6 +5,30 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 
+fn load_bridge_token() -> Option<String> {
+    let mut dir = dirs::data_local_dir()?;
+    dir.push("VoltDM");
+    let token_path = dir.join("bridge.token");
+    std::fs::read_to_string(token_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn inject_token(msg: &str) -> String {
+    if let Some(token) = load_bridge_token() {
+        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(msg) {
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("token".to_string(), serde_json::Value::String(token));
+                if let Ok(serialized) = serde_json::to_string(&val) {
+                    return serialized;
+                }
+            }
+        }
+    }
+    msg.to_string()
+}
+
 fn read_native_message() -> io::Result<Option<String>> {
     let mut len_buf = [0u8; 4];
     match io::stdin().read_exact(&mut len_buf) {
@@ -29,9 +53,10 @@ fn write_native_message(msg: &str) -> io::Result<()> {
 
 fn main() {
     while let Ok(Some(msg)) = read_native_message() {
+        let authed_msg = inject_token(&msg);
         let response = match TcpStream::connect("127.0.0.1:45892") {
             Ok(mut stream) => {
-                let _ = writeln!(stream, "{}", msg);
+                let _ = writeln!(stream, "{}", authed_msg);
                 let _ = stream.flush();
                 let mut line = String::new();
                 let mut reader = BufReader::new(stream);

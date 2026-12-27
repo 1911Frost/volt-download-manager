@@ -110,6 +110,7 @@ pub struct DownloadManager {
     pub tokens: Arc<RwLock<HashMap<String, CancellationToken>>>,
     pub domain_limits: Arc<RwLock<HashMap<String, usize>>>,
     pub speed_limit_bps: Arc<AtomicU64>,
+    pub last_emit_ms: AtomicU64,
     pub client: reqwest::Client,
 }
 
@@ -134,6 +135,7 @@ impl DownloadManager {
             tokens: Arc::new(RwLock::new(HashMap::new())),
             domain_limits: Arc::new(RwLock::new(initial_domain_limits)),
             speed_limit_bps: Arc::new(AtomicU64::new(initial_limit_bps)),
+            last_emit_ms: AtomicU64::new(0),
             client,
         }
     }
@@ -144,8 +146,26 @@ impl DownloadManager {
     }
 
     pub fn emit_state(&self, app: &AppHandle) {
+        self.last_emit_ms.store(now_ms(), Ordering::Relaxed);
         let snapshot = self.downloads.read().clone();
         let _ = app.emit("downloads-updated", snapshot);
+    }
+
+    /// Global IPC throttle: coalesces progress ticks across multiple concurrent downloads (max ~4.5/sec)
+    pub fn emit_state_throttled(&self, app: &AppHandle) {
+        let now = now_ms();
+        let prev = self.last_emit_ms.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) < 220 {
+            return;
+        }
+        if self
+            .last_emit_ms
+            .compare_exchange(prev, now, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            let snapshot = self.downloads.read().clone();
+            let _ = app.emit("downloads-updated", snapshot);
+        }
     }
 
     fn push_log(item: &mut DownloadItem, msg: impl Into<String>) {
@@ -812,7 +832,7 @@ impl DownloadManager {
                         if let Some(snapshot) = to_save {
                             ui_mgr.db.save_download(&snapshot);
                         }
-                        ui_mgr.emit_state(&ui_app);
+                        ui_mgr.emit_state_throttled(&ui_app);
                     }
                 }
             }

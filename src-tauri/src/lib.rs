@@ -16,7 +16,23 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 const FIXED_EXTENSION_ID: &str = "pmcfhhcdpoleahlapmoonlgfglpkkgfe";
-const EXT_TIMEOUT_SECS: u64 = 18;
+const EXT_TIMEOUT_SECS: u64 = 35;
+
+fn load_or_create_bridge_token() -> String {
+    let mut dir = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    dir.push("VoltDM");
+    let _ = std::fs::create_dir_all(&dir);
+    let token_path = dir.join("bridge.token");
+    if let Ok(existing) = std::fs::read_to_string(&token_path) {
+        let trimmed = existing.trim().to_string();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    let _ = std::fs::write(&token_path, &token);
+    token
+}
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -252,6 +268,7 @@ fn open_directory(path: String) {
 }
 
 fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
+    let bridge_token = Arc::new(load_or_create_bridge_token());
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = TcpListener::bind("127.0.0.1:45892").await else {
             return;
@@ -263,16 +280,23 @@ fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
             };
             let app_c = app.clone();
             let ping_c = Arc::clone(&last_ping);
+            let token_c = Arc::clone(&bridge_token);
 
             tokio::spawn(async move {
                 let (reader, mut writer) = stream.into_split();
                 let mut lines = BufReader::new(reader).lines();
 
                 while let Ok(Some(line)) = lines.next_line().await {
-                    ping_c.store(now_secs(), Ordering::Relaxed);
-                    let _ = app_c.emit("extension-status", true);
-
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                        let provided = val.get("token").and_then(|v| v.as_str());
+                        if provided != Some(token_c.as_str()) {
+                            let _ = writer.write_all(b"{\"status\":\"unauthorized\"}\n").await;
+                            continue;
+                        }
+
+                        ping_c.store(now_secs(), Ordering::Relaxed);
+                        let _ = app_c.emit("extension-status", true);
+
                         if val.get("type").and_then(|v| v.as_str()) == Some("ping") {
                             let _ = writer.write_all(b"{\"status\":\"ok\"}\n").await;
                             continue;

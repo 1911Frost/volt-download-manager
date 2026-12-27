@@ -23,10 +23,28 @@ function sendToVoltDM(payload) {
   });
 }
 
-// Keep VoltDM titlebar indicator green
-setInterval(() => {
+// Keep VoltDM titlebar indicator green reliably across MV3 service worker sleep cycles
+function ensureHeartbeatAlarm() {
+  chrome.alarms.create("voltdm-ping", { periodInMinutes: 0.25 });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureHeartbeatAlarm();
   sendToVoltDM({ type: "ping" });
-}, 10000);
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureHeartbeatAlarm();
+  sendToVoltDM({ type: "ping" });
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "voltdm-ping") {
+    sendToVoltDM({ type: "ping" });
+  }
+});
+
+ensureHeartbeatAlarm();
 sendToVoltDM({ type: "ping" });
 
 async function interceptDownload(downloadItem, suggestedFilename) {
