@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import voltIcon from "./assets/voltdm-icon.svg";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { DownloadRow } from "./components/DownloadRow";
+import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
   Zap,
   Search,
@@ -45,6 +48,7 @@ import {
   DarkThemeId,
   DownloadCategory,
   DownloadItem,
+  DownloadProgressDelta,
   DuplicateInfo,
   HotkeysConfig,
   LanguageId,
@@ -55,30 +59,6 @@ import { DARK_THEMES, LIGHT_THEMES, resolveTheme } from "./themes";
 import { getTranslations, isRtlLanguage, LANGUAGES } from "./i18n";
 
 const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
-function formatSpeed(bytesPerSec: number): string {
-  if (!bytesPerSec || bytesPerSec <= 0) return "0.0 MB/s";
-  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(0)} KB/s`;
-  return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
-}
-
-function formatEta(remaining: number, speed: number): string {
-  if (speed <= 0 || remaining <= 0) return "--";
-  const secs = Math.ceil(remaining / speed);
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  const remS = secs % 60;
-  if (mins < 60) return `${mins}m ${remS}s`;
-  const hrs = Math.floor(mins / 60);
-  return `${hrs}h ${mins % 60}m`;
-}
 
 const DEFAULT_HOTKEYS: HotkeysConfig = {
   remove: "Delete",
@@ -177,6 +157,7 @@ export default function App() {
   const [inspectorHeight, setInspectorHeight] = useState(250);
   const isDraggingRef = useRef(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
 
   const theme = resolveTheme(settings.theme);
   const t = useMemo(() => getTranslations(settings.language), [settings.language]);
@@ -218,6 +199,26 @@ export default function App() {
       setDownloads(event.payload);
     });
 
+    const unlistenDelta = listen<DownloadProgressDelta[]>("downloads-progress", (event) => {
+      const deltaMap = new Map(event.payload.map((d) => [d.id, d]));
+      setDownloads((prev) =>
+        prev.map((item) => {
+          const delta = deltaMap.get(item.id);
+          if (!delta) return item; // preserve reference so React.memo skips re-render
+          return {
+            ...item,
+            downloaded: delta.downloaded,
+            total_size: delta.total_size,
+            speed: delta.speed,
+            connections: delta.connections,
+            status: delta.status,
+            segments: delta.segments,
+            speed_history: delta.speed_history,
+          };
+        })
+      );
+    });
+
     const unlistenCapture = listen<CapturedDownload>("browser-download-captured", (event) => {
       setExtConnected(true);
       setCapturedQueue((prev) => {
@@ -238,6 +239,7 @@ export default function App() {
 
     return () => {
       unlistenProgress.then((fn) => fn());
+      unlistenDelta.then((fn) => fn());
       unlistenCapture.then((fn) => fn());
       unlistenExt.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
@@ -526,7 +528,7 @@ export default function App() {
 
   const filteredDownloads = useMemo(() => {
     return downloads.filter((d) => {
-      if (filter === "active" && d.status !== "downloading") return false;
+      if (filter === "active" && d.status !== "downloading" && d.status !== "queued") return false;
       if (filter === "completed" && d.status !== "completed") return false;
       if (filter === "paused" && d.status !== "paused") return false;
       if (
@@ -544,6 +546,28 @@ export default function App() {
       return true;
     });
   }, [downloads, filter, search]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredDownloads.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => 84,
+    overscan: 6,
+  });
+
+  const rowLabels = useMemo(
+    () => ({
+      statusFileDeleted: t.statusFileDeleted,
+      statusCompleted: t.statusCompleted,
+      statusDownloading: t.statusDownloading,
+      statusPaused: t.statusPaused,
+      statusError: t.statusError,
+      redownload: t.redownload,
+      openFolder: t.openFolder,
+      pause: t.pause,
+      resume: t.resume,
+    }),
+    [t]
+  );
 
   const selectedDownload = useMemo(() => {
     const primaryId = selectedIds[selectedIds.length - 1];
@@ -1088,14 +1112,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* DOWNLOAD LIST */}
+          {/* DOWNLOAD LIST (Virtualized) */}
           <div
+            ref={listScrollRef}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setSelectedIds([]);
               }
             }}
-            className="flex-1 min-h-0 overflow-y-auto flux-scroll p-3 flex flex-col gap-2"
+            className="flex-1 min-h-0 overflow-y-auto flux-scroll p-3 flex flex-col"
           >
             {filteredDownloads.length === 0 ? (
               <div
@@ -1106,141 +1131,43 @@ export default function App() {
                 <span>{t.noDownloads}</span>
               </div>
             ) : (
-              filteredDownloads.map((item) => {
-                const isSelected = selectedIds.includes(item.id);
-                const isMissing = Boolean(item.file_missing && item.status === "completed");
-                const pct =
-                  item.total_size > 0
-                    ? Math.min(100, (item.downloaded / item.total_size) * 100)
-                    : item.status === "completed"
-                    ? 100
-                    : 0;
-
-                const statusBadge = isMissing
-                  ? { bg: "rgba(239,68,68,0.15)", color: "#ef4444", label: t.statusFileDeleted }
-                  : item.status === "completed"
-                  ? { bg: "rgba(16,185,129,0.15)", color: "#10b981", label: t.statusCompleted }
-                  : item.status === "downloading"
-                  ? { bg: theme.accentSoft, color: theme.accentText, label: t.statusDownloading }
-                  : item.status === "paused"
-                  ? { bg: "rgba(245,158,11,0.15)", color: "#d97706", label: t.statusPaused }
-                  : { bg: "rgba(239,68,68,0.15)", color: "#ef4444", label: t.statusError };
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={(e) => handleItemClick(e, item)}
-                    onContextMenu={(e) => handleItemContextMenu(e, item)}
-                    style={{
-                      backgroundColor: isSelected ? theme.cardSelected : theme.cardBg,
-                      borderColor: isSelected ? theme.accent : theme.border,
-                    }}
-                    className={`p-3 rounded-lg border cursor-pointer flex items-center gap-3 ${
-                      isMissing ? "opacity-75" : ""
-                    }`}
-                  >
+              <div
+                style={{
+                  height: `${rowVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
+              >
+                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const item = filteredDownloads[virtualRow.index];
+                  return (
                     <div
-                      style={{ backgroundColor: theme.panelBg, borderColor: theme.border }}
-                      className="w-9 h-9 rounded-md border flex items-center justify-center shrink-0"
-                    >
-                      {getCategoryIcon(item.category)}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-semibold truncate text-[13px]">{item.name}</span>
-                          <span
-                            style={{ backgroundColor: statusBadge.bg, color: statusBadge.color }}
-                            className="px-1.5 py-0.5 rounded text-[10.5px] font-medium shrink-0"
-                          >
-                            {statusBadge.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs font-mono shrink-0">
-                          {item.status === "downloading" && (
-                            <span style={{ color: theme.accentText }}>
-                              {formatSpeed(item.speed)}
-                            </span>
-                          )}
-                          <span style={{ color: theme.textSecondary }}>{pct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-
-                      {/* Progress Bar */}
-                      <div
-                        style={{ backgroundColor: theme.trackBg }}
-                        className="h-1.5 w-full rounded-full overflow-hidden mb-1.5"
-                      >
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            backgroundColor: isMissing
-                              ? "#ef4444"
-                              : item.status === "completed"
-                              ? "#10b981"
-                              : item.status === "paused"
-                              ? "#f59e0b"
-                              : theme.accent,
-                          }}
-                          className="h-full rounded-full"
-                        />
-                      </div>
-
-                      <div
-                        style={{ color: theme.textMuted }}
-                        className="flex items-center justify-between text-[11px]"
-                      >
-                        <span className="truncate">{item.domain}</span>
-                        <span className="font-mono shrink-0">
-                          {formatBytes(item.downloaded)} /{" "}
-                          {item.total_size > 0 ? formatBytes(item.total_size) : "?"}
-                          {item.status === "downloading" &&
-                            ` • ETA ${formatEta(item.total_size - item.downloaded, item.speed)}`}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isMissing) {
-                          handleRedownload(item.id);
-                        } else if (item.status === "completed") {
-                          handleOpenFolder(item.save_path);
-                        } else {
-                          handleTogglePause(item);
-                        }
-                      }}
+                      key={item.id}
                       style={{
-                        backgroundColor: theme.btnSecondaryBg,
-                        borderColor: theme.border,
-                        color: isMissing ? "#ef4444" : theme.textPrimary,
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${virtualRow.start}px)`,
+                        paddingBottom: "8px",
                       }}
-                      className="w-8 h-8 rounded-md border flex items-center justify-center shrink-0"
-                      title={
-                        isMissing
-                          ? t.redownload
-                          : item.status === "completed"
-                          ? t.openFolder
-                          : item.status === "downloading"
-                          ? t.pause
-                          : t.resume
-                      }
                     >
-                      {isMissing ? (
-                        <RotateCcw size={14} />
-                      ) : item.status === "completed" ? (
-                        <FolderOpen size={14} />
-                      ) : item.status === "downloading" ? (
-                        <Pause size={14} />
-                      ) : (
-                        <Play size={14} />
-                      )}
-                    </button>
-                  </div>
-                );
-              })
+                      <DownloadRow
+                        item={item}
+                        isSelected={selectedIds.includes(item.id)}
+                        theme={theme}
+                        labels={rowLabels}
+                        getCategoryIcon={getCategoryIcon}
+                        onClick={handleItemClick}
+                        onContextMenu={handleItemContextMenu}
+                        onRedownload={handleRedownload}
+                        onOpenFolder={handleOpenFolder}
+                        onTogglePause={handleTogglePause}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 

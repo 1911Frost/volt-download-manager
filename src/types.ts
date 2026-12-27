@@ -71,6 +71,17 @@ export interface DownloadItem {
   file_missing?: boolean;
 }
 
+export interface DownloadProgressDelta {
+  id: string;
+  downloaded: number;
+  total_size: number;
+  speed: number;
+  connections: number;
+  status: DownloadStatus;
+  segments: Segment[];
+  speed_history: number[];
+}
+
 export interface AppSettings {
   theme: ThemeId;
   language: LanguageId;

@@ -93,6 +93,18 @@ enum SegmentErr {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DownloadProgressDelta {
+    pub id: String,
+    pub downloaded: u64,
+    pub total_size: u64,
+    pub speed: u64,
+    pub connections: usize,
+    pub status: String,
+    pub segments: Vec<Segment>,
+    pub speed_history: Vec<u64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DuplicateInfo {
     pub kind: String, // "existing_download" | "file_on_disk"
     pub existing_id: Option<String>,
@@ -186,8 +198,8 @@ impl DownloadManager {
         let _ = app.emit("downloads-updated", snapshot);
     }
 
-    /// Global IPC throttle: coalesces progress ticks across multiple concurrent downloads (max ~4.5/sec)
-    pub fn emit_state_throttled(&self, app: &AppHandle) {
+    /// Global Delta IPC throttle: sends ONLY active downloading items without logs/static metadata (max ~4.5/sec)
+    pub fn emit_progress_throttled(&self, app: &AppHandle) {
         let now = now_ms();
         let prev = self.last_emit_ms.load(Ordering::Relaxed);
         if now.saturating_sub(prev) < 220 {
@@ -198,8 +210,25 @@ impl DownloadManager {
             .compare_exchange(prev, now, Ordering::SeqCst, Ordering::Relaxed)
             .is_ok()
         {
-            let snapshot = self.downloads.read().clone();
-            let _ = app.emit("downloads-updated", snapshot);
+            let deltas: Vec<DownloadProgressDelta> = self
+                .downloads
+                .read()
+                .iter()
+                .filter(|d| d.status == "downloading")
+                .map(|d| DownloadProgressDelta {
+                    id: d.id.clone(),
+                    downloaded: d.downloaded,
+                    total_size: d.total_size,
+                    speed: d.speed,
+                    connections: d.connections,
+                    status: d.status.clone(),
+                    segments: d.segments.clone(),
+                    speed_history: d.speed_history.clone(),
+                })
+                .collect();
+            if !deltas.is_empty() {
+                let _ = app.emit("downloads-progress", deltas);
+            }
         }
     }
 
@@ -893,7 +922,7 @@ impl DownloadManager {
                         if let Some(snapshot) = to_save {
                             ui_mgr.db.save_download(&snapshot);
                         }
-                        ui_mgr.emit_state_throttled(&ui_app);
+                        ui_mgr.emit_progress_throttled(&ui_app);
                     }
                 }
             }
