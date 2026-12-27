@@ -173,13 +173,13 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<
     "engine" | "speed" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
-  const draggedIdRef = useRef<string | null>(null);
+  const draggedIdsRef = useRef<string[]>([]);
   const dragStartYRef = useRef<number>(0);
   const isRowDraggingRef = useRef<boolean>(false);
-  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [activeDragIds, setActiveDragIds] = useState<string[]>([]);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [addSaveDir, setAddSaveDir] = useState<string>("");
-  const [appVersion, setAppVersion] = useState("1.3.0");
+  const [appVersion, setAppVersion] = useState("1.4.0");
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
   const speedSamplesRef = useRef<{ sum: number; count: number }>({ sum: 0, count: 0 });
@@ -840,27 +840,32 @@ export default function App() {
     invoke("start_queue_mode").catch(console.error);
   };
 
-  // Pointer-based drag-and-drop reordering (100% reliable in Tauri WebView2!)
+  // Pointer-based single & multi-item drag-and-drop reordering (100% reliable in Tauri WebView2!)
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (!draggedIdRef.current) return;
+      if (draggedIdsRef.current.length === 0) return;
       if (!isRowDraggingRef.current && Math.abs(e.clientY - dragStartYRef.current) > 6) {
         isRowDraggingRef.current = true;
-        setActiveDragId(draggedIdRef.current);
+        setActiveDragIds([...draggedIdsRef.current]);
         document.body.style.cursor = "grabbing";
       }
     };
     const onUp = () => {
-      if (draggedIdRef.current && isRowDraggingRef.current && dragOverId && draggedIdRef.current !== dragOverId) {
-        const fromId = draggedIdRef.current;
+      if (
+        draggedIdsRef.current.length > 0 &&
+        isRowDraggingRef.current &&
+        dragOverId &&
+        !draggedIdsRef.current.includes(dragOverId)
+      ) {
+        const fromIds = [...draggedIdsRef.current];
         const toId = dragOverId;
         if (isTauri()) {
-          invoke("reorder_downloads", { fromId, toId }).catch(console.error);
+          invoke("reorder_downloads", { fromIds, toId }).catch(console.error);
         }
       }
-      draggedIdRef.current = null;
+      draggedIdsRef.current = [];
       isRowDraggingRef.current = false;
-      setActiveDragId(null);
+      setActiveDragIds([]);
       setDragOverId(null);
       document.body.style.cursor = "";
     };
@@ -873,14 +878,16 @@ export default function App() {
   }, [dragOverId]);
 
   const handlePointerDragStart = (id: string, clientY: number) => {
-    draggedIdRef.current = id;
+    // If dragging an item that's part of a multi-selection, drag ALL selected items together!
+    const group = selectedIds.includes(id) && selectedIds.length > 1 ? [...selectedIds] : [id];
+    draggedIdsRef.current = group;
     dragStartYRef.current = clientY;
     isRowDraggingRef.current = false;
   };
 
   const handlePointerDragEnter = (id: string) => {
-    if (!draggedIdRef.current || !isRowDraggingRef.current) return;
-    if (draggedIdRef.current === id) {
+    if (draggedIdsRef.current.length === 0 || !isRowDraggingRef.current) return;
+    if (draggedIdsRef.current.includes(id)) {
       setDragOverId(null);
     } else {
       setDragOverId(id);
@@ -1443,7 +1450,7 @@ export default function App() {
                         onRedownload={handleRedownload}
                         onOpenFolder={handleOpenFolder}
                         onTogglePause={handleTogglePause}
-                        isBeingDragged={activeDragId === item.id}
+                        isBeingDragged={activeDragIds.includes(item.id)}
                         isDragTarget={dragOverId === item.id}
                         onPointerDragStart={handlePointerDragStart}
                         onPointerDragEnter={handlePointerDragEnter}

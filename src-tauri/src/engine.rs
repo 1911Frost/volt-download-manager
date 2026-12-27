@@ -604,20 +604,37 @@ impl DownloadManager {
         self.pump_queue(app);
     }
 
-    /// Reorders a download item in the list (for drag-and-drop queue ordering)
-    pub fn reorder_downloads(&self, app: &AppHandle, from_id: &str, to_id: &str) {
-        if from_id == to_id {
+    /// Reorders one or multiple selected download items as a contiguous block to target position
+    pub fn reorder_downloads_batch(&self, app: &AppHandle, from_ids: &[String], to_id: &str) {
+        if from_ids.is_empty() || from_ids.iter().any(|id| id == to_id) {
             return;
         }
         let mut list = self.downloads.write();
-        let Some(from_idx) = list.iter().position(|d| d.id == from_id) else {
+        if !list.iter().any(|d| d.id == to_id) {
             return;
-        };
-        let Some(to_idx) = list.iter().position(|d| d.id == to_id) else {
+        }
+        // Extract moving items in their current visual order
+        let mut moving = Vec::new();
+        let mut remaining = Vec::with_capacity(list.len());
+        for item in list.drain(..) {
+            if from_ids.contains(&item.id) {
+                moving.push(item);
+            } else {
+                remaining.push(item);
+            }
+        }
+        if moving.is_empty() {
+            *list = remaining;
             return;
-        };
-        let item = list.remove(from_idx);
-        list.insert(to_idx, item);
+        }
+        let target_idx = remaining
+            .iter()
+            .position(|d| d.id == to_id)
+            .unwrap_or(remaining.len());
+        for (offset, item) in moving.into_iter().enumerate() {
+            remaining.insert(target_idx + offset, item);
+        }
+        *list = remaining;
         drop(list);
         self.emit_state(app);
     }

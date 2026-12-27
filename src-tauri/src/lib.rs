@@ -272,8 +272,8 @@ fn start_queue_mode(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn reorder_downloads(app: AppHandle, state: State<'_, AppState>, from_id: String, to_id: String) {
-    state.manager.reorder_downloads(&app, &from_id, &to_id);
+fn reorder_downloads(app: AppHandle, state: State<'_, AppState>, from_ids: Vec<String>, to_id: String) {
+    state.manager.reorder_downloads_batch(&app, &from_ids, &to_id);
 }
 
 #[tauri::command]
