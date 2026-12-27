@@ -129,6 +129,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   close_action: "ask",
   start_with_windows: false,
   auto_connections: true,
+  max_concurrent_downloads: 3,
   hotkeys: DEFAULT_HOTKEYS,
 };
 
@@ -1619,6 +1620,31 @@ export default function App() {
                           {t.autoConnHint}
                         </div>
                       )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs mb-1">
+                        Max Concurrent Downloads (0 = Unlimited)
+                      </label>
+                      <select
+                        value={settings.max_concurrent_downloads ?? 3}
+                        onChange={(e) =>
+                          updateSettings({ max_concurrent_downloads: Number(e.target.value) })
+                        }
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="w-full px-3 py-1.5 rounded-md border text-xs outline-none"
+                      >
+                        <option value={1}>1 (Sequential Queue)</option>
+                        <option value={2}>2</option>
+                        <option value={3}>3 (Recommended)</option>
+                        <option value={5}>5</option>
+                        <option value={8}>8</option>
+                        <option value={0}>Unlimited</option>
+                      </select>
                     </div>
 
                     <div>

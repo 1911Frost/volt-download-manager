@@ -83,6 +83,7 @@ export interface AppSettings {
   close_action: "ask" | "tray" | "quit";
   start_with_windows: boolean;
   auto_connections: boolean;
+  max_concurrent_downloads?: number;
   hotkeys?: HotkeysConfig;
 }
 

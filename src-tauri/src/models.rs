@@ -101,6 +101,10 @@ fn default_auto_connections() -> bool {
     true
 }
 
+fn default_max_concurrent() -> usize {
+    3
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -117,6 +121,8 @@ pub struct AppSettings {
     pub start_with_windows: bool,
     #[serde(default = "default_auto_connections")]
     pub auto_connections: bool,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent_downloads: usize, // 0 = unlimited
     #[serde(default)]
     pub hotkeys: HotkeysConfig,
 }
@@ -142,6 +148,7 @@ impl Default for AppSettings {
             close_action: "ask".into(),
             start_with_windows: false,
             auto_connections: true,
+            max_concurrent_downloads: 3,
             hotkeys: HotkeysConfig::default(),
         }
     }

@@ -145,6 +145,41 @@ impl DownloadManager {
             .store(limit_mbps.saturating_mul(1024 * 1024), Ordering::Relaxed);
     }
 
+    fn has_free_slot(&self) -> bool {
+        let max_c = self.settings.read().max_concurrent_downloads;
+        if max_c == 0 {
+            return true;
+        }
+        let active = self
+            .downloads
+            .read()
+            .iter()
+            .filter(|d| d.status == "downloading")
+            .count();
+        active < max_c
+    }
+
+    /// Promotes queued downloads to active whenever concurrent slots are available (FIFO order)
+    pub fn pump_queue(self: &Arc<Self>, app: AppHandle) {
+        loop {
+            if !self.has_free_slot() {
+                break;
+            }
+            // New downloads are inserted at index 0, so reverse-search picks the oldest queued item
+            let next_id = {
+                let list = self.downloads.read();
+                list.iter()
+                    .rev()
+                    .find(|d| d.status == "queued")
+                    .map(|d| d.id.clone())
+            };
+            match next_id {
+                Some(id) => self.resume_download(app.clone(), id),
+                None => break,
+            }
+        }
+    }
+
     pub fn emit_state(&self, app: &AppHandle) {
         self.last_emit_ms.store(now_ms(), Ordering::Relaxed);
         let snapshot = self.downloads.read().clone();
@@ -341,6 +376,8 @@ impl DownloadManager {
             connections.clamp(1, 32)
         };
 
+        let start_now = self.has_free_slot();
+
         let mut item = DownloadItem {
             id: Uuid::new_v4().to_string(),
             category: categorize_filename(&filename),
@@ -353,7 +390,7 @@ impl DownloadManager {
             speed: 0,
             connections: if desired_conns == 0 { 4 } else { desired_conns },
             max_connections: desired_conns,
-            status: "downloading".into(),
+            status: if start_now { "downloading".into() } else { "queued".into() },
             supports_range: false,
             etag: None,
             referrer,
@@ -366,13 +403,22 @@ impl DownloadManager {
             file_missing: false,
         };
 
-        Self::push_log(&mut item, "Connecting to server and probing HTTP Range support...");
+        Self::push_log(
+            &mut item,
+            if start_now {
+                "Connecting to server and probing HTTP Range support..."
+            } else {
+                "Queued — waiting for an active download slot..."
+            },
+        );
 
         self.db.save_download(&item);
         self.downloads.write().insert(0, item.clone());
         self.emit_state(&app);
 
-        self.spawn_download(app, item.id.clone(), true);
+        if start_now {
+            self.spawn_download(app, item.id.clone(), true);
+        }
         Ok(item)
     }
 
@@ -415,7 +461,7 @@ impl DownloadManager {
         }
         let mut list = self.downloads.write();
         if let Some(item) = list.iter_mut().find(|d| d.id == id) {
-            if item.status == "downloading" {
+            if item.status == "downloading" || item.status == "queued" {
                 item.status = "paused".into();
                 item.speed = 0;
                 for seg in &mut item.segments {
@@ -460,6 +506,21 @@ impl DownloadManager {
         // Cancel any lingering token for this ID first
         if let Some(old_token) = self.tokens.write().remove(&id) {
             old_token.cancel();
+        }
+
+        if !self.has_free_slot() {
+            let mut list = self.downloads.write();
+            if let Some(item) = list.iter_mut().find(|d| d.id == id) {
+                if item.status != "completed" && item.status != "downloading" {
+                    item.status = "queued".into();
+                    item.speed = 0;
+                    Self::push_log(item, "Queued — waiting for an active download slot...");
+                    self.db.save_download(item);
+                }
+            }
+            drop(list);
+            self.emit_state(&app);
+            return;
         }
 
         let needs_probe: bool;
@@ -1178,6 +1239,7 @@ impl DownloadManager {
             }
         }
         self.emit_state(&app);
+        self.pump_queue(app);
     }
 
     fn claim_or_split_segment(

@@ -96,7 +96,7 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, settings: AppSettings) {
+fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) {
     let prev_autostart = state.manager.settings.read().start_with_windows;
     state.manager.update_speed_limit(settings.speed_limit_mbps);
     *state.manager.settings.write() = settings.clone();
@@ -108,6 +108,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) {
     if let Some(ref item) = *state.tray_autostart_item.lock() {
         let _ = item.set_checked(settings.start_with_windows);
     }
+    state.manager.pump_queue(app);
 }
 
 #[tauri::command]
@@ -200,6 +201,7 @@ fn resume_with_refresh(
 #[tauri::command]
 fn pause_download(app: AppHandle, state: State<'_, AppState>, id: String) {
     state.manager.pause_download(&app, &id);
+    state.manager.pump_queue(app);
 }
 
 #[tauri::command]
@@ -210,6 +212,7 @@ fn resume_download(app: AppHandle, state: State<'_, AppState>, id: String) {
 #[tauri::command]
 fn remove_download(app: AppHandle, state: State<'_, AppState>, id: String) {
     state.manager.remove_download(&app, &id);
+    state.manager.pump_queue(app);
 }
 
 #[tauri::command]
@@ -220,6 +223,7 @@ fn remove_downloads(
     delete_files: bool,
 ) {
     state.manager.remove_downloads(&app, &ids, delete_files);
+    state.manager.pump_queue(app);
 }
 
 #[tauri::command]
