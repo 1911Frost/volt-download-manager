@@ -300,6 +300,39 @@ async fn compute_file_sha256(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn get_disk_free_space(path: String) -> Option<u64> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let drive = path
+                .chars()
+                .next()
+                .filter(|c| c.is_ascii_alphabetic())
+                .unwrap_or('C');
+            let ps_cmd = format!("(Get-PSDrive -Name '{}').Free", drive);
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps_cmd])
+                .creation_flags(0x08000000)
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = path;
+            None
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
 fn open_in_explorer(app: AppHandle, state: State<'_, AppState>, path: String) -> bool {
     if !std::path::Path::new(&path).exists() {
         state.manager.check_missing_files(&app);
@@ -599,6 +632,7 @@ pub fn run() {
             get_media_tools_status,
             add_media_download,
             compute_file_sha256,
+            get_disk_free_space,
             open_in_explorer,
             open_directory
         ])

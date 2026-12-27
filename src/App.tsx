@@ -8,6 +8,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadRow } from "./components/DownloadRow";
 import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadModal";
 import { ChecksumVerifier } from "./components/ChecksumVerifier";
+import { TotalSpeedCard } from "./components/TotalSpeedCard";
+import {
+  Cpu as PhCpu,
+  FileZip as PhFileZip,
+  FilmStrip as PhFilmStrip,
+  MusicNotes as PhMusicNotes,
+  Image as PhImage,
+  FileText as PhFileText,
+  FileDashed as PhFileDashed,
+  HardDrive as PhHardDrive,
+} from "@phosphor-icons/react";
 import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
   Zap,
@@ -149,6 +160,9 @@ export default function App() {
     "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
   const [appVersion, setAppVersion] = useState("1.3.0");
+  const [globalSpeedHistory, setGlobalSpeedHistory] = useState<number[]>(() => Array(36).fill(0));
+  const [peakSpeed, setPeakSpeed] = useState(0);
+  const [diskFreeBytes, setDiskFreeBytes] = useState<number | null>(null);
   const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeysConfig | null>(null);
   const [langSearch, setLangSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -549,7 +563,7 @@ export default function App() {
       if (filter === "completed" && d.status !== "completed") return false;
       if (filter === "paused" && d.status !== "paused") return false;
       if (
-        ["programs", "archives", "videos", "music", "documents"].includes(filter) &&
+        ["programs", "archives", "videos", "music", "images", "documents", "other"].includes(filter) &&
         d.category !== filter
       ) {
         return false;
@@ -720,15 +734,32 @@ export default function App() {
     [downloads]
   );
 
-  const totalActiveConns = useMemo(
-    () =>
-      downloads.reduce(
-        (acc, d) =>
-          acc + (d.status === "downloading" ? d.segments.filter((s) => s.active).length : 0),
-        0
-      ),
-    [downloads]
-  );
+  // Track global speed history & peak for the Total Speed visualizer
+  useEffect(() => {
+    setGlobalSpeedHistory((prev) => [...prev.slice(1), totalSpeed]);
+    if (totalSpeed > peakSpeed) {
+      setPeakSpeed(totalSpeed);
+    }
+  }, [totalSpeed]);
+
+  // Poll free disk space for the configured download directory
+  useEffect(() => {
+    if (!isTauri() || !settings.save_directory) return;
+    let active = true;
+    const fetchFree = () => {
+      invoke<number | null>("get_disk_free_space", { path: settings.save_directory })
+        .then((val) => {
+          if (active && typeof val === "number") setDiskFreeBytes(val);
+        })
+        .catch(() => {});
+    };
+    fetchFree();
+    const timer = setInterval(fetchFree, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [settings.save_directory]);
 
   const counts = useMemo(
     () => ({
@@ -740,7 +771,9 @@ export default function App() {
       archives: downloads.filter((d) => d.category === "archives").length,
       videos: downloads.filter((d) => d.category === "videos").length,
       music: downloads.filter((d) => d.category === "music").length,
+      images: downloads.filter((d) => d.category === "images").length,
       documents: downloads.filter((d) => d.category === "documents").length,
+      other: downloads.filter((d) => d.category === "other").length,
     }),
     [downloads]
   );
@@ -748,17 +781,19 @@ export default function App() {
   const getCategoryIcon = (cat: DownloadCategory) => {
     switch (cat) {
       case "programs":
-        return <Cpu size={16} className="text-sky-500" />;
+        return <PhCpu size={17} weight="duotone" className="text-sky-500" />;
       case "archives":
-        return <FileArchive size={16} className="text-amber-500" />;
+        return <PhFileZip size={17} weight="duotone" className="text-amber-500" />;
       case "videos":
-        return <Film size={16} className="text-purple-500" />;
+        return <PhFilmStrip size={17} weight="duotone" className="text-purple-500" />;
       case "music":
-        return <Music size={16} className="text-pink-500" />;
+        return <PhMusicNotes size={17} weight="duotone" className="text-pink-500" />;
+      case "images":
+        return <PhImage size={17} weight="duotone" className="text-cyan-500" />;
       case "documents":
-        return <FileText size={16} className="text-emerald-500" />;
+        return <PhFileText size={17} weight="duotone" className="text-emerald-500" />;
       default:
-        return <File size={16} className="text-slate-400" />;
+        return <PhFileDashed size={17} weight="duotone" className="text-slate-400" />;
     }
   };
 
@@ -1011,7 +1046,9 @@ export default function App() {
                   { id: "archives", label: t.archives, count: counts.archives },
                   { id: "videos", label: t.videos, count: counts.videos },
                   { id: "music", label: t.music, count: counts.music },
+                  { id: "images", label: "Images", count: counts.images },
                   { id: "documents", label: t.documents, count: counts.documents },
+                  { id: "other", label: "Other", count: counts.other },
                 ].map((cat) => {
                   const active = filter === cat.id;
                   return (
@@ -1041,17 +1078,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom Total Speed Card */}
-          <div
-            style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
-            className="p-2.5 rounded-lg border mt-2"
-          >
-            <div className="flex items-center justify-between text-[11px] mb-1">
-              <span style={{ color: theme.textMuted }}>{t.totalSpeed}</span>
-              <span className="text-emerald-500 font-mono">{totalActiveConns} TCP</span>
-            </div>
-            <div className="text-base font-bold font-mono">{formatSpeed(totalSpeed)}</div>
-          </div>
+          {/* Bottom Total Speed Card (with live sparkline graph, Limit & Peak) */}
+          <TotalSpeedCard
+            title={t.totalSpeed}
+            speed={totalSpeed}
+            peakSpeed={peakSpeed}
+            history={globalSpeedHistory}
+            speedLimitMbps={settings.speed_limit_mbps}
+            theme={theme}
+          />
         </aside>
 
         {/* RIGHT WORKSPACE */}
@@ -1258,7 +1293,11 @@ export default function App() {
                 <div className="flex-1 min-h-0 p-3 flex flex-col gap-2.5 overflow-hidden">
                   <div className="shrink-0">
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span style={{ color: theme.textSecondary }}>{t.segmentMapTitle}</span>
+                      <span style={{ color: theme.textMuted }}>
+                        {settings.auto_connections
+                          ? "Segmentação Dinâmica"
+                          : `Segmentação (${settings.default_connections} conexões)`}
+                      </span>
                       <span style={{ color: theme.textMuted }} className="font-mono">
                         {selectedDownload.segments.filter((s) => s.active).length} {t.activeOf}{" "}
                         {selectedDownload.segments.length} {t.segmentsWord}
@@ -1395,6 +1434,47 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* BOTTOM STATUS BAR */}
+      <footer
+        style={{
+          backgroundColor: theme.sidebarBg,
+          borderColor: theme.border,
+          color: theme.textMuted,
+        }}
+        className="h-7 shrink-0 px-4 border-t flex items-center justify-between text-[11px] select-none"
+      >
+        <div className="flex items-center gap-4">
+          <span>
+            Ativos:{" "}
+            <strong style={{ color: theme.textPrimary }} className="font-mono">
+              {counts.active}
+            </strong>
+          </span>
+          <span>
+            Concluídos:{" "}
+            <strong style={{ color: theme.textPrimary }} className="font-mono">
+              {counts.completed}
+            </strong>
+          </span>
+          <span>
+            Limite:{" "}
+            <strong style={{ color: theme.textPrimary }} className="font-mono">
+              {settings.speed_limit_mbps > 0 ? `${settings.speed_limit_mbps} MB/s` : "Sem limite"}
+            </strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 font-mono">
+          <PhHardDrive size={13} weight="duotone" style={{ color: theme.accent }} />
+          <span>
+            Espaço livre:{" "}
+            <strong style={{ color: theme.textPrimary }}>
+              {diskFreeBytes !== null ? formatBytes(diskFreeBytes) : "..."}
+            </strong>
+          </span>
+        </div>
+      </footer>
 
       {/* ADD URL MODAL */}
       {showAddModal && (

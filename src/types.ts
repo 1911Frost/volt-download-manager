@@ -29,7 +29,14 @@ export type LightThemeId =
 export type ThemeId = DarkThemeId | LightThemeId;
 export type LanguageId = string;
 export type DownloadStatus = "downloading" | "paused" | "completed" | "error" | "queued";
-export type DownloadCategory = "programs" | "archives" | "videos" | "music" | "documents" | "other";
+export type DownloadCategory =
+  | "programs"
+  | "archives"
+  | "videos"
+  | "music"
+  | "images"
+  | "documents"
+  | "other";
 
 export interface Segment {
   id: number;

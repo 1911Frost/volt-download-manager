@@ -191,6 +191,7 @@ pub fn categorize_filename(filename: &str) -> String {
         "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" => "archives".into(),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "wmv" | "flv" => "videos".into(),
         "mp3" | "flac" | "wav" | "ogg" | "aac" | "m4a" | "wma" | "opus" | "aiff" | "alac" => "music".into(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "ico" | "avif" | "tiff" | "heic" => "images".into(),
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "csv" | "epub" => "documents".into(),
         _ => "other".into(),
     }
