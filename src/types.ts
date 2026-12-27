@@ -95,6 +95,7 @@ export interface AppSettings {
   start_with_windows: boolean;
   auto_connections: boolean;
   max_concurrent_downloads?: number;
+  enable_video_downloads?: boolean;
   hotkeys?: HotkeysConfig;
 }
 

@@ -1,9 +1,11 @@
 mod db;
 mod engine;
+mod media;
 mod models;
 
 use db::Database;
 use engine::{DownloadManager, DuplicateInfo};
+use media::{CapturedMedia, MediaToolsStatus};
 use models::{default_downloads_path, AppSettings, CapturedDownload, DownloadItem};
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -247,6 +249,22 @@ fn resume_all(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn get_media_tools_status() -> MediaToolsStatus {
+    media::get_media_tools_status()
+}
+
+#[tauri::command]
+fn add_media_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    preset: String,
+    title: Option<String>,
+) -> Result<DownloadItem, String> {
+    media::start_media_download(Arc::clone(&state.manager), app, url, preset, title)
+}
+
+#[tauri::command]
 fn open_in_explorer(app: AppHandle, state: State<'_, AppState>, path: String) -> bool {
     if !std::path::Path::new(&path).exists() {
         state.manager.check_missing_files(&app);
@@ -303,6 +321,28 @@ fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
 
                         if val.get("type").and_then(|v| v.as_str()) == Some("ping") {
                             let _ = writer.write_all(b"{\"status\":\"ok\"}\n").await;
+                            continue;
+                        }
+                        if val.get("type").and_then(|v| v.as_str()) == Some("media_capture") {
+                            let enabled = app_c
+                                .state::<AppState>()
+                                .manager
+                                .settings
+                                .read()
+                                .enable_video_downloads;
+                            if enabled {
+                                if let Ok(captured) = serde_json::from_value::<CapturedMedia>(val) {
+                                    if let Some(win) = app_c.get_webview_window("main") {
+                                        let _ = win.show();
+                                        let _ = win.unminimize();
+                                        let _ = win.set_focus();
+                                    }
+                                    let _ = app_c.emit("media-download-captured", captured);
+                                    let _ = writer.write_all(b"{\"status\":\"captured\"}\n").await;
+                                    continue;
+                                }
+                            }
+                            let _ = writer.write_all(b"{\"status\":\"disabled\"}\n").await;
                             continue;
                         }
                         if let Ok(captured) = serde_json::from_value::<CapturedDownload>(val) {
@@ -521,6 +561,8 @@ pub fn run() {
             check_missing_files,
             pause_all,
             resume_all,
+            get_media_tools_status,
+            add_media_download,
             open_in_explorer,
             open_directory
         ])

@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadRow } from "./components/DownloadRow";
+import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadModal";
 import { formatBytes, formatEta, formatSpeed } from "./utils/format";
 import {
   Zap,
@@ -110,6 +111,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   start_with_windows: false,
   auto_connections: true,
   max_concurrent_downloads: 3,
+  enable_video_downloads: true,
   hotkeys: DEFAULT_HOTKEYS,
 };
 
@@ -147,6 +149,7 @@ export default function App() {
   const [langSearch, setLangSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [capturedQueue, setCapturedQueue] = useState<CapturedDownload[]>([]);
+  const [capturedMedia, setCapturedMedia] = useState<CapturedMedia | null>(null);
   const [duplicatePrompt, setDuplicatePrompt] = useState<{
     info: DuplicateInfo;
     pending: CapturedDownload;
@@ -228,6 +231,11 @@ export default function App() {
       });
     });
 
+    const unlistenMedia = listen<CapturedMedia>("media-download-captured", (event) => {
+      setExtConnected(true);
+      setCapturedMedia(event.payload);
+    });
+
     const unlistenExt = listen<boolean>("extension-status", (event) => {
       setExtConnected(event.payload);
     });
@@ -241,6 +249,7 @@ export default function App() {
       unlistenProgress.then((fn) => fn());
       unlistenDelta.then((fn) => fn());
       unlistenCapture.then((fn) => fn());
+      unlistenMedia.then((fn) => fn());
       unlistenExt.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
     };
@@ -1676,6 +1685,25 @@ export default function App() {
                       </div>
                     </label>
 
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.enable_video_downloads ?? true}
+                        onChange={(e) =>
+                          updateSettings({ enable_video_downloads: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">
+                          Enable Video &amp; MP3 Downloads (yt-dlp)
+                        </div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          Optional. Disable to ignore floating video capture requests and never download yt-dlp.
+                        </div>
+                      </div>
+                    </label>
+
                     <div
                       style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
                       className="p-3 rounded-lg border text-xs"
@@ -2463,6 +2491,23 @@ export default function App() {
           </div>
         );
       })()}
+
+      {capturedMedia && (settings.enable_video_downloads ?? true) && (
+        <MediaDownloadModal
+          media={capturedMedia}
+          theme={theme}
+          onClose={() => setCapturedMedia(null)}
+          onStart={async (url, preset, title) => {
+            setCapturedMedia(null);
+            if (!isTauri()) return;
+            await invoke("add_media_download", {
+              url,
+              preset,
+              title: title ?? null,
+            }).catch(console.error);
+          }}
+        />
+      )}
     </div>
   );
 }

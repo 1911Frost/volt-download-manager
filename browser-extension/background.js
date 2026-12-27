@@ -125,4 +125,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendToVoltDM({ type: "ping" }).then(sendResponse);
     return true;
   }
+  if (msg.type === "media_capture" && msg.url) {
+    sendToVoltDM({
+      type: "media_capture",
+      url: msg.url,
+      title: msg.title || null,
+    }).then(sendResponse);
+    return true;
+  }
 });

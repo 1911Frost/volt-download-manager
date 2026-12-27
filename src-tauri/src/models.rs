@@ -105,6 +105,10 @@ fn default_max_concurrent() -> usize {
     3
 }
 
+fn default_enable_video() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -123,6 +127,8 @@ pub struct AppSettings {
     pub auto_connections: bool,
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent_downloads: usize, // 0 = unlimited
+    #[serde(default = "default_enable_video")]
+    pub enable_video_downloads: bool,
     #[serde(default)]
     pub hotkeys: HotkeysConfig,
 }
@@ -149,6 +155,7 @@ impl Default for AppSettings {
             start_with_windows: false,
             auto_connections: true,
             max_concurrent_downloads: 3,
+            enable_video_downloads: true,
             hotkeys: HotkeysConfig::default(),
         }
     }
