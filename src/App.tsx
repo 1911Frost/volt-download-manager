@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import voltIcon from "./assets/voltdm-icon.svg";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadRow } from "./components/DownloadRow";
 import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadModal";
@@ -145,8 +146,9 @@ export default function App() {
   const [newConnections, setNewConnections] = useState(16);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
-    "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language"
+    "engine" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
+  const [appVersion, setAppVersion] = useState("1.3.0");
   const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeysConfig | null>(null);
   const [langSearch, setLangSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -198,6 +200,10 @@ export default function App() {
 
     invoke<boolean>("get_extension_status")
       .then(setExtConnected)
+      .catch(() => {});
+
+    getVersion()
+      .then(setAppVersion)
       .catch(() => {});
 
     const unlistenProgress = listen<DownloadItem[]>("downloads-updated", (event) => {
@@ -1495,6 +1501,7 @@ export default function App() {
                   { id: "hotkeys", label: t.tabHotkeys, icon: Keyboard },
                   { id: "themes", label: t.tabThemes, icon: Palette },
                   { id: "language", label: t.tabLanguage, icon: Globe },
+                  { id: "info", label: "Info", icon: Info },
                 ].map((tab) => {
                   const Icon = tab.icon;
                   const active = settingsTab === tab.id;
@@ -2026,6 +2033,73 @@ export default function App() {
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === "info" && (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={voltIcon}
+                        alt="VoltDM"
+                        className="w-12 h-12 rounded-xl shadow-sm shrink-0"
+                      />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-bold text-base tracking-tight">VoltDM</h3>
+                          <span
+                            style={{
+                              backgroundColor: theme.accentSoft,
+                              color: theme.accentText,
+                            }}
+                            className="px-2 py-0.5 rounded-full text-[11px] font-semibold font-mono"
+                          >
+                            v{appVersion}
+                          </span>
+                        </div>
+                        <p style={{ color: theme.textMuted }} className="text-xs mt-0.5">
+                          Modern multi-connection download manager for Windows 11
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="rounded-lg border divide-y text-xs"
+                    >
+                      <div
+                        style={{ borderColor: theme.border }}
+                        className="px-3.5 py-2.5 flex items-center justify-between"
+                      >
+                        <span style={{ color: theme.textMuted }}>Version</span>
+                        <span className="font-mono font-medium">v{appVersion}</span>
+                      </div>
+                      <div
+                        style={{ borderColor: theme.border }}
+                        className="px-3.5 py-2.5 flex items-center justify-between"
+                      >
+                        <span style={{ color: theme.textMuted }}>Engine</span>
+                        <span className="font-medium">
+                          Lock-Free AIMD • 256 KB Buffered I/O • SQLite WAL
+                        </span>
+                      </div>
+                      <div
+                        style={{ borderColor: theme.border }}
+                        className="px-3.5 py-2.5 flex items-center justify-between"
+                      >
+                        <span style={{ color: theme.textMuted }}>Stack</span>
+                        <span className="font-medium">Rust + Tauri v2 + React + TypeScript</span>
+                      </div>
+                      <div
+                        style={{ borderColor: theme.border }}
+                        className="px-3.5 py-2.5 flex items-center justify-between"
+                      >
+                        <span style={{ color: theme.textMuted }}>Repository</span>
+                        <span className="font-mono text-[11px]" style={{ color: theme.accentText }}>
+                          github.com/1911Frost/volt-download-manager
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )}
