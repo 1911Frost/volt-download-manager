@@ -2,11 +2,11 @@ use crate::db::Database;
 use crate::models::{categorize_filename, AppSettings, DownloadItem, LogEntry, Segment};
 use chrono::Local;
 use futures_util::StreamExt;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE, RANGE, REFERER, USER_AGENT};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,6 +18,67 @@ use uuid::Uuid;
 
 const MIN_SPLIT_BYTES: u64 = 512 * 1024; // 512 KB minimum remaining to dynamically split
 const MAX_SEGMENT_RETRIES: usize = 8;
+const DISK_BUFFER_BYTES: usize = 256 * 1024; // 256 KB per-segment write buffer
+
+/// Lock-free hot state for an active segment, eliminating RwLock contention and dynamic-split races
+struct LiveSegment {
+    cursor: AtomicU64,
+    end: AtomicU64,
+    speed: AtomicU64,
+}
+
+impl LiveSegment {
+    fn new(cursor: u64, end: u64) -> Self {
+        Self {
+            cursor: AtomicU64::new(cursor),
+            end: AtomicU64::new(end),
+            speed: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Shared token-bucket rate limiter across all active workers of a download
+struct SharedRateLimiter {
+    limit_bps: Arc<AtomicU64>,
+    state: Mutex<(f64, Instant)>,
+}
+
+impl SharedRateLimiter {
+    fn new(limit_bps: Arc<AtomicU64>) -> Self {
+        Self {
+            limit_bps,
+            state: Mutex::new((0.0, Instant::now())),
+        }
+    }
+
+    async fn acquire(&self, bytes: u64, token: &CancellationToken) {
+        let rate = self.limit_bps.load(Ordering::Relaxed);
+        if rate == 0 || bytes == 0 {
+            return;
+        }
+        let rate_f = rate as f64;
+        let wait_secs = {
+            let mut st = self.state.lock();
+            let now = Instant::now();
+            let elapsed = now.duration_since(st.1).as_secs_f64();
+            st.1 = now;
+            // Allow up to 0.25s burst
+            st.0 = (st.0 + elapsed * rate_f).min(rate_f * 0.25);
+            st.0 -= bytes as f64;
+            if st.0 < 0.0 {
+                (-st.0) / rate_f
+            } else {
+                0.0
+            }
+        };
+        if wait_secs > 0.001 {
+            tokio::select! {
+                _ = token.cancelled() => {}
+                _ = tokio::time::sleep(Duration::from_secs_f64(wait_secs.min(2.0))) => {}
+            }
+        }
+    }
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -48,6 +109,7 @@ pub struct DownloadManager {
     pub settings: Arc<RwLock<AppSettings>>,
     pub tokens: Arc<RwLock<HashMap<String, CancellationToken>>>,
     pub domain_limits: Arc<RwLock<HashMap<String, usize>>>,
+    pub speed_limit_bps: Arc<AtomicU64>,
     pub client: reqwest::Client,
 }
 
@@ -55,6 +117,8 @@ impl DownloadManager {
     pub fn new(db: Arc<Database>) -> Self {
         let initial_downloads = db.load_downloads();
         let initial_settings = db.load_settings();
+        let initial_domain_limits = db.load_domain_limits();
+        let initial_limit_bps = initial_settings.speed_limit_mbps.saturating_mul(1024 * 1024);
 
         let client = reqwest::Client::builder()
             .pool_max_idle_per_host(64)
@@ -68,9 +132,15 @@ impl DownloadManager {
             downloads: Arc::new(RwLock::new(initial_downloads)),
             settings: Arc::new(RwLock::new(initial_settings)),
             tokens: Arc::new(RwLock::new(HashMap::new())),
-            domain_limits: Arc::new(RwLock::new(HashMap::new())),
+            domain_limits: Arc::new(RwLock::new(initial_domain_limits)),
+            speed_limit_bps: Arc::new(AtomicU64::new(initial_limit_bps)),
             client,
         }
+    }
+
+    pub fn update_speed_limit(&self, limit_mbps: u64) {
+        self.speed_limit_bps
+            .store(limit_mbps.saturating_mul(1024 * 1024), Ordering::Relaxed);
     }
 
     pub fn emit_state(&self, app: &AppHandle) {
@@ -591,14 +661,11 @@ impl DownloadManager {
                 let initial_conns = if !supports_range || item.total_size <= MIN_SPLIT_BYTES {
                     1
                 } else if auto_mode {
-                    let by_size = if item.total_size < 2 * 1024 * 1024 {
+                    // Start gently to avoid triggering instant 429s on strict CDNs, then ramp smoothly
+                    let by_size = if item.total_size < 4 * 1024 * 1024 {
                         2
-                    } else if item.total_size < 15 * 1024 * 1024 {
-                        4
-                    } else if item.total_size < 80 * 1024 * 1024 {
-                        6
                     } else {
-                        8
+                        4
                     };
                     by_size.min(domain_cap).max(1)
                 } else {
@@ -686,11 +753,25 @@ impl DownloadManager {
             }
         }
 
+        // Initialize lock-free live segment map & shared token-bucket rate limiter
+        let live_segments: Arc<RwLock<HashMap<usize, Arc<LiveSegment>>>> = {
+            let mut map = HashMap::new();
+            let list = self.downloads.read();
+            if let Some(item) = list.iter().find(|d| d.id == id) {
+                for seg in &item.segments {
+                    map.insert(seg.id, Arc::new(LiveSegment::new(seg.current, seg.end)));
+                }
+            }
+            Arc::new(RwLock::new(map))
+        };
+        let rate_limiter = Arc::new(SharedRateLimiter::new(Arc::clone(&self.speed_limit_bps)));
+
         // UI telemetry broadcaster (every 250ms) + batched SQLite persistence (every 2s)
         let ui_mgr = Arc::clone(&self);
         let ui_app = app.clone();
         let ui_id = id.clone();
         let ui_token = token.clone();
+        let ui_live = Arc::clone(&live_segments);
         let ui_task = tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(250));
             let mut ticks: u32 = 0;
@@ -701,8 +782,20 @@ impl DownloadManager {
                         ticks = ticks.wrapping_add(1);
                         let mut to_save: Option<DownloadItem> = None;
                         {
+                            let live_map = ui_live.read();
                             let mut list = ui_mgr.downloads.write();
                             if let Some(item) = list.iter_mut().find(|d| d.id == ui_id) {
+                                for seg in &mut item.segments {
+                                    if let Some(ls) = live_map.get(&seg.id) {
+                                        seg.current = ls.cursor.load(Ordering::Acquire);
+                                        seg.end = ls.end.load(Ordering::Acquire);
+                                        seg.speed = if seg.active {
+                                            ls.speed.load(Ordering::Relaxed)
+                                        } else {
+                                            0
+                                        };
+                                    }
+                                }
                                 let total_spd: u64 = item.segments.iter().filter(|s| s.active).map(|s| s.speed).sum();
                                 let total_dl: u64 = item.segments.iter().map(|s| s.current.saturating_sub(s.start)).sum();
                                 item.speed = total_spd;
@@ -803,13 +896,15 @@ impl DownloadManager {
             let w_cooldown = Arc::clone(&cooldown_until_ms);
             let w_stepdown = Arc::clone(&last_stepdown_ms);
             let w_hit = Arc::clone(&hit_rate_limit);
+            let w_live = Arc::clone(&live_segments);
+            let w_limiter = Arc::clone(&rate_limiter);
 
             handles.push(tauri::async_runtime::spawn(async move {
-                // Stagger initial connection burst (110ms per active worker)
+                // Stagger initial connection burst (150ms per active worker)
                 if worker_idx > 0 && worker_idx < initial_conns {
                     tokio::select! {
                         _ = w_token.cancelled() => return,
-                        _ = tokio::time::sleep(Duration::from_millis((worker_idx as u64) * 110)) => {}
+                        _ = tokio::time::sleep(Duration::from_millis((worker_idx as u64) * 150)) => {}
                     }
                 }
 
@@ -856,7 +951,7 @@ impl DownloadManager {
                         }
                     }
 
-                    let seg_id = match mgr.claim_or_split_segment(&w_id, supports_range) {
+                    let seg_id = match mgr.claim_or_split_segment(&w_id, supports_range, &w_live) {
                         Some(sid) => sid,
                         None => break,
                     };
@@ -876,6 +971,8 @@ impl DownloadManager {
                                 &w_headers,
                                 supports_range,
                                 &w_token,
+                                &w_live,
+                                &w_limiter,
                             )
                             .await;
 
@@ -903,6 +1000,7 @@ impl DownloadManager {
                                             w_hit.store(true, Ordering::Relaxed);
                                             w_allowed.store(next_lim, Ordering::Relaxed);
                                             mgr.domain_limits.write().insert(w_domain.clone(), next_lim);
+                                            mgr.db.save_domain_limit(&w_domain, next_lim);
                                             let mut list = mgr.downloads.write();
                                             if let Some(item) = list.iter_mut().find(|d| d.id == w_id) {
                                                 item.connections = next_lim;
@@ -1062,18 +1160,36 @@ impl DownloadManager {
         self.emit_state(&app);
     }
 
-    fn claim_or_split_segment(&self, id: &str, supports_range: bool) -> Option<usize> {
+    fn claim_or_split_segment(
+        &self,
+        id: &str,
+        supports_range: bool,
+        live_segments: &Arc<RwLock<HashMap<usize, Arc<LiveSegment>>>>,
+    ) -> Option<usize> {
         let dynamic_enabled = self.settings.read().dynamic_segmentation;
         let mut list = self.downloads.write();
         let item = list.iter_mut().find(|d| d.id == id)?;
 
         if let Some(seg) = item.segments.iter_mut().find(|s| !s.done && !s.active) {
             seg.active = true;
+            let mut live_map = live_segments.write();
+            live_map
+                .entry(seg.id)
+                .or_insert_with(|| Arc::new(LiveSegment::new(seg.current, seg.end)));
             return Some(seg.id);
         }
 
         if !supports_range || !dynamic_enabled {
             return None;
+        }
+
+        // Sync exact real-time atomic cursors before choosing split candidate (eliminates 200ms race!)
+        let mut live_map = live_segments.write();
+        for seg in &mut item.segments {
+            if let Some(ls) = live_map.get(&seg.id) {
+                seg.current = ls.cursor.load(Ordering::Acquire);
+                seg.end = ls.end.load(Ordering::Acquire);
+            }
         }
 
         let candidate_idx = item
@@ -1084,20 +1200,22 @@ impl DownloadManager {
             .max_by_key(|(_, s)| s.end.saturating_sub(s.current))
             .map(|(i, _)| i)?;
 
-        let remaining = item.segments[candidate_idx]
-            .end
-            .saturating_sub(item.segments[candidate_idx].current);
+        let cur = item.segments[candidate_idx].current;
+        let old_end = item.segments[candidate_idx].end;
+        let remaining = old_end.saturating_sub(cur);
 
         if remaining < MIN_SPLIT_BYTES * 2 {
             return None;
         }
 
-        let old_end = item.segments[candidate_idx].end;
-        let mid = item.segments[candidate_idx].current + remaining / 2;
+        let mid = cur + remaining / 2;
+        let stolen_from = item.segments[candidate_idx].id;
         item.segments[candidate_idx].end = mid;
+        if let Some(ls) = live_map.get(&stolen_from) {
+            ls.end.store(mid, Ordering::Release);
+        }
 
         let new_id = item.segments.len() + 1;
-        let stolen_from = item.segments[candidate_idx].id;
         item.segments.push(Segment {
             id: new_id,
             start: mid + 1,
@@ -1107,6 +1225,7 @@ impl DownloadManager {
             active: true,
             done: false,
         });
+        live_map.insert(new_id, Arc::new(LiveSegment::new(mid + 1, old_end)));
 
         Self::push_log(
             item,
@@ -1128,22 +1247,20 @@ impl DownloadManager {
         base_headers: &HeaderMap,
         supports_range: bool,
         token: &CancellationToken,
+        live_segments: &Arc<RwLock<HashMap<usize, Arc<LiveSegment>>>>,
+        rate_limiter: &Arc<SharedRateLimiter>,
     ) -> Result<(), SegmentErr> {
-        let (start_offset, initial_end) = {
-            let list = self.downloads.read();
-            let item = list
-                .iter()
-                .find(|d| d.id == id)
-                .ok_or_else(|| SegmentErr::Other("Missing item".into()))?;
-            let seg = item
-                .segments
-                .iter()
-                .find(|s| s.id == seg_id)
-                .ok_or_else(|| SegmentErr::Other("Missing segment".into()))?;
-            (seg.current, seg.end)
-        };
+        let live = {
+            let map = live_segments.read();
+            map.get(&seg_id).cloned()
+        }
+        .ok_or_else(|| SegmentErr::Other("Missing live segment".into()))?;
+
+        let start_offset = live.cursor.load(Ordering::Acquire);
+        let initial_end = live.end.load(Ordering::Acquire);
 
         if supports_range && initial_end > 0 && start_offset > initial_end {
+            live.speed.store(0, Ordering::Relaxed);
             let mut list = self.downloads.write();
             if let Some(item) = list.iter_mut().find(|d| d.id == id) {
                 if let Some(seg) = item.segments.iter_mut().find(|s| s.id == seg_id) {
@@ -1185,12 +1302,14 @@ impl DownloadManager {
             .error_for_status()
             .map_err(|e| SegmentErr::Other(e.to_string()))?;
 
-        let mut file = OpenOptions::new()
+        let mut raw_file = OpenOptions::new()
             .write(true)
             .open(save_path)
             .map_err(|e| SegmentErr::Other(e.to_string()))?;
-        file.seek(SeekFrom::Start(start_offset))
+        raw_file
+            .seek(SeekFrom::Start(start_offset))
             .map_err(|e| SegmentErr::Other(e.to_string()))?;
+        let mut file = BufWriter::with_capacity(DISK_BUFFER_BYTES, raw_file);
 
         let mut stream = resp.bytes_stream();
         let mut cursor = start_offset;
@@ -1201,6 +1320,8 @@ impl DownloadManager {
             let chunk = tokio::select! {
                 _ = token.cancelled() => {
                     let _ = file.flush();
+                    live.cursor.store(cursor, Ordering::Release);
+                    live.speed.store(0, Ordering::Relaxed);
                     let mut list = self.downloads.write();
                     if let Some(item) = list.iter_mut().find(|d| d.id == id) {
                         if let Some(seg) = item.segments.iter_mut().find(|s| s.id == seg_id) {
@@ -1215,6 +1336,8 @@ impl DownloadManager {
                     Some(Ok(bytes)) => bytes,
                     Some(Err(e)) => {
                         let _ = file.flush();
+                        live.cursor.store(cursor, Ordering::Release);
+                        live.speed.store(0, Ordering::Relaxed);
                         let mut list = self.downloads.write();
                         if let Some(item) = list.iter_mut().find(|d| d.id == id) {
                             if let Some(seg) = item.segments.iter_mut().find(|s| s.id == seg_id) {
@@ -1228,18 +1351,16 @@ impl DownloadManager {
                 }
             };
 
-            let current_end = {
-                let list = self.downloads.read();
-                list.iter()
-                    .find(|d| d.id == id)
-                    .and_then(|d| d.segments.iter().find(|s| s.id == seg_id))
-                    .map(|s| s.end)
-                    .unwrap_or(initial_end)
-            };
+            // Lock-free atomic read of segment end (updated instantly on dynamic split)
+            let current_end = live.end.load(Ordering::Acquire);
 
             let write_len = if supports_range && current_end > 0 {
-                let allowed = current_end.saturating_sub(cursor) + 1;
-                (chunk.len() as u64).min(allowed) as usize
+                if cursor > current_end {
+                    0
+                } else {
+                    let allowed = current_end.saturating_sub(cursor) + 1;
+                    (chunk.len() as u64).min(allowed) as usize
+                }
             } else {
                 chunk.len()
             };
@@ -1249,16 +1370,10 @@ impl DownloadManager {
                     .map_err(|e| SegmentErr::Other(e.to_string()))?;
                 cursor += write_len as u64;
                 window_bytes += write_len as u64;
-            }
+                live.cursor.store(cursor, Ordering::Release);
 
-            let limit_mbps = self.settings.read().speed_limit_mbps;
-            if limit_mbps > 0 {
-                let elapsed = window_start.elapsed().as_secs_f64().max(0.001);
-                let per_conn_limit = (limit_mbps * 1024 * 1024) / 4;
-                let expected_secs = window_bytes as f64 / per_conn_limit.max(1) as f64;
-                if expected_secs > elapsed {
-                    tokio::time::sleep(Duration::from_secs_f64(expected_secs - elapsed)).await;
-                }
+                // Accurate shared token-bucket rate limiter (no-op when unlimited)
+                rate_limiter.acquire(write_len as u64, token).await;
             }
 
             let elapsed = window_start.elapsed();
@@ -1266,14 +1381,7 @@ impl DownloadManager {
                 let speed = (window_bytes as f64 / elapsed.as_secs_f64()) as u64;
                 window_bytes = 0;
                 window_start = Instant::now();
-
-                let mut list = self.downloads.write();
-                if let Some(item) = list.iter_mut().find(|d| d.id == id) {
-                    if let Some(seg) = item.segments.iter_mut().find(|s| s.id == seg_id) {
-                        seg.current = cursor;
-                        seg.speed = speed;
-                    }
-                }
+                live.speed.store(speed, Ordering::Relaxed);
             }
 
             if supports_range && current_end > 0 && cursor > current_end {
@@ -1282,16 +1390,11 @@ impl DownloadManager {
         }
 
         let _ = file.flush();
+        live.cursor.store(cursor, Ordering::Release);
+        live.speed.store(0, Ordering::Relaxed);
 
         // Verify segment actually reached its end (if Range-based)
-        let current_end = {
-            let list = self.downloads.read();
-            list.iter()
-                .find(|d| d.id == id)
-                .and_then(|d| d.segments.iter().find(|s| s.id == seg_id))
-                .map(|s| s.end)
-                .unwrap_or(initial_end)
-        };
+        let current_end = live.end.load(Ordering::Acquire);
 
         if supports_range && current_end > 0 && cursor <= current_end {
             let mut list = self.downloads.write();
@@ -1308,6 +1411,7 @@ impl DownloadManager {
         if let Some(item) = list.iter_mut().find(|d| d.id == id) {
             if let Some(seg) = item.segments.iter_mut().find(|s| s.id == seg_id) {
                 seg.current = cursor;
+                seg.end = current_end;
                 seg.speed = 0;
                 seg.active = false;
                 seg.done = true;

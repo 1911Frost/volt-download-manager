@@ -82,6 +82,7 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 #[tauri::command]
 fn save_settings(state: State<'_, AppState>, settings: AppSettings) {
     let prev_autostart = state.manager.settings.read().start_with_windows;
+    state.manager.update_speed_limit(settings.speed_limit_mbps);
     *state.manager.settings.write() = settings.clone();
     state.manager.db.save_settings(&settings);
 
