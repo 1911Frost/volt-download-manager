@@ -107,8 +107,38 @@ export interface AppSettings {
   auto_check_updates?: boolean;
   notify_on_complete?: boolean;
   sound_on_complete?: boolean;
+  clipboard_watcher?: boolean;
+  proxy?: ProxyConfig;
+  schedule?: ScheduleConfig;
+  domain_rules?: DomainRule[];
   category_folders?: Record<string, string>;
   hotkeys?: HotkeysConfig;
+}
+
+export interface ProxyConfig {
+  mode: "none" | "system" | "manual";
+  protocol: "http" | "socks5";
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+}
+
+export interface ScheduleConfig {
+  enabled: boolean;
+  start_time: string;
+  stop_time: string;
+  speed_schedule_enabled: boolean;
+  speed_start_time: string;
+  speed_end_time: string;
+  scheduled_speed_limit_mbps: number;
+}
+
+export interface DomainRule {
+  domain: string;
+  save_directory: string;
+  max_connections: number;
+  bypass_proxy: boolean;
 }
 
 export interface HotkeysConfig {

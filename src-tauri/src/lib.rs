@@ -103,6 +103,7 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) {
     let prev_autostart = state.manager.settings.read().start_with_windows;
     state.manager.update_speed_limit(settings.speed_limit_mbps);
+    state.manager.rebuild_client(&settings.proxy);
     *state.manager.settings.write() = settings.clone();
     state.manager.db.save_settings(&settings);
 
@@ -187,6 +188,7 @@ fn add_download(
     start_queued: Option<bool>,
     save_dir_override: Option<String>,
     open_when_done: Option<bool>,
+    auth_header: Option<String>,
 ) -> Result<DownloadItem, String> {
     state.manager.add_download_fast(
         app,
@@ -201,6 +203,7 @@ fn add_download(
         start_queued,
         save_dir_override,
         open_when_done,
+        auth_header,
     )
 }
 
@@ -665,6 +668,60 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     watch_mgr.check_missing_files(&watch_app);
+                }
+            });
+
+            // Background Scheduler: handles timed queue start/stop and time-of-day speed limit windows
+            let sched_app = app.handle().clone();
+            let sched_mgr = Arc::clone(&app.state::<AppState>().manager);
+            tauri::async_runtime::spawn(async move {
+                use chrono::Timelike;
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(20));
+                let mut prev_dl_active: Option<bool> = None;
+                let mut prev_speed_active: Option<bool> = None;
+                loop {
+                    interval.tick().await;
+                    let now = chrono::Local::now();
+                    let now_min = now.hour() * 60 + now.minute();
+                    let (sched, base_limit) = {
+                        let s = sched_mgr.settings.read();
+                        (s.schedule.clone(), s.speed_limit_mbps)
+                    };
+
+                    if sched.enabled {
+                        let in_win = engine::is_time_in_window(now_min, &sched.start_time, &sched.stop_time);
+                        if prev_dl_active != Some(in_win) {
+                            if in_win {
+                                sched_mgr.resume_all(sched_app.clone());
+                            } else if prev_dl_active == Some(true) {
+                                sched_mgr.pause_all(&sched_app);
+                            }
+                            prev_dl_active = Some(in_win);
+                        }
+                    } else {
+                        prev_dl_active = None;
+                    }
+
+                    if sched.speed_schedule_enabled {
+                        let in_speed = engine::is_time_in_window(
+                            now_min,
+                            &sched.speed_start_time,
+                            &sched.speed_end_time,
+                        );
+                        if prev_speed_active != Some(in_speed) {
+                            if in_speed {
+                                sched_mgr.update_speed_limit(sched.scheduled_speed_limit_mbps);
+                            } else {
+                                sched_mgr.update_speed_limit(base_limit);
+                            }
+                            prev_speed_active = Some(in_speed);
+                        }
+                    } else if prev_speed_active == Some(true) {
+                        sched_mgr.update_speed_limit(base_limit);
+                        prev_speed_active = None;
+                    } else {
+                        prev_speed_active = None;
+                    }
                 }
             });
 

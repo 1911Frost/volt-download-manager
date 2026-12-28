@@ -196,6 +196,7 @@ pub fn start_media_download(
         referrer: None,
         user_agent: None,
         cookies: None,
+        auth_header: None,
         segments: vec![],
         speed_history: vec![],
         logs: vec![crate::models::LogEntry {
@@ -213,7 +214,8 @@ pub fn start_media_download(
     manager.emit_state(&app);
 
     tauri::async_runtime::spawn(async move {
-        let yt_dlp = match ensure_yt_dlp(&manager.client).await {
+        let http_client = manager.default_client();
+        let yt_dlp = match ensure_yt_dlp(&http_client).await {
             Ok(p) => p,
             Err(e) => {
                 mark_media_failed(&manager, &app, &item_id, &e);
@@ -230,7 +232,7 @@ pub fn start_media_download(
             Some(ff)
         } else {
             push_media_log(&manager, &app, &item_id, "Downloading ffmpeg on-demand (one-time setup for MP4/MP3 merging)...");
-            match ensure_ffmpeg(&manager.client).await {
+            match ensure_ffmpeg(&http_client).await {
                 Ok(p) => Some(p),
                 Err(e) => {
                     push_media_log(&manager, &app, &item_id, &format!("ffmpeg setup warning: {}", e));

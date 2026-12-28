@@ -4,7 +4,7 @@
   <p><strong>Fast, lightweight, multi-connection download manager for Windows 11 — built with Rust, Tauri v2, SQLite (WAL), and React.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.0-0078D4?style=flat-square" alt="Version 1.6.0" />
+    <img src="https://img.shields.io/badge/version-1.7.0-0078D4?style=flat-square" alt="Version 1.7.0" />
     <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square" alt="Windows 11 x64" />
     <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-f97316?style=flat-square" alt="Rust + Tauri v2 + React" />
     <img src="https://img.shields.io/badge/themes-24%20Light%20%26%20Dark-8b5cf6?style=flat-square" alt="24 Themes" />
@@ -59,6 +59,7 @@
 - **Per-Category Folders:** Dedicated **Folders** settings tab to configure custom save directories for `Programs`, `Archives`, `Videos`, `Music`, `Images`, `Documents`, and `Other` (plus 1-click *Apply default to all*).
 - **SHA-256 Checksum Verifier:** Verify file integrity asynchronously right inside the **Details & Headers** inspector tab with expected-hash comparison.
 - **Post-Queue Actions:** Automatically *Do nothing*, *Close VoltDM*, *Sleep Windows*, or *Shutdown Windows* when the queue completes.
+- **Download Scheduler, Proxy (HTTP/SOCKS5), Domain Rules & Basic Auth:** Schedule automatic queue start/pause and daytime speed caps, configure HTTP/SOCKS5 proxies with per-domain bypass/folder/connection rules, and optional Clipboard Watcher (off by default).
 - **Refresh Download Address & Batch `.txt` Import:** Right-click paused/errored downloads to swap an expired URL without losing progress, or import `.txt` lists of URLs directly in **Add URL**.
 - **Native Windows 11 Taskbar Progress & Silent Toast Notifications:** Live aggregate progress bar on the taskbar icon plus native completion toasts (silent by default, sound optional in Settings).
 - **Deleted File Detection & Redownload:** Automatically detects if a completed file was moved/deleted on disk and offers 1-click **Redownload**.
@@ -79,13 +80,13 @@
 ## Installation (Windows 11 x64)
 
 1. Download the latest installer from the [Releases](https://github.com/1911Frost/volt-download-manager/releases) page:
-   - **`VoltDM_1.6.0_x64-setup.exe`** (NSIS Installer — recommended)
-   - **`VoltDM_1.6.0_x64_en-US.msi`** (MSI Package)
+   - **`VoltDM_1.7.0_x64-setup.exe`** (NSIS Installer — recommended)
+   - **`VoltDM_1.7.0_x64_en-US.msi`** (MSI Package)
 2. Run the installer and launch **VoltDM** from the Start Menu.
 3. *(Optional — Browser Extension)*:
    - Open `edge://extensions` or `chrome://extensions`
    - Enable **Developer Mode**
-   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.6.0.zip` from Releases).
+   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.7.0.zip` from Releases).
    - VoltDM automatically registers the Native Messaging Host (`com.voltdm.native`) on startup.
 
 ---

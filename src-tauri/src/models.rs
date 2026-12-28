@@ -38,6 +38,8 @@ pub struct DownloadItem {
     pub referrer: Option<String>,
     pub user_agent: Option<String>,
     pub cookies: Option<String>,
+    #[serde(default)]
+    pub auth_header: Option<String>,
     pub segments: Vec<Segment>,
     pub speed_history: Vec<u64>,
     pub logs: Vec<LogEntry>,
@@ -128,6 +130,110 @@ fn default_sound_on_complete() -> bool {
     false
 }
 
+fn default_proxy_mode() -> String {
+    "system".into()
+}
+
+fn default_proxy_protocol() -> String {
+    "http".into()
+}
+
+fn default_proxy_port() -> u16 {
+    8080
+}
+
+fn default_sched_start() -> String {
+    "02:00".into()
+}
+
+fn default_sched_stop() -> String {
+    "07:00".into()
+}
+
+fn default_speed_sched_start() -> String {
+    "08:00".into()
+}
+
+fn default_speed_sched_end() -> String {
+    "23:00".into()
+}
+
+fn default_sched_speed_mbps() -> u64 {
+    5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    #[serde(default = "default_proxy_mode")]
+    pub mode: String, // "none" | "system" | "manual"
+    #[serde(default = "default_proxy_protocol")]
+    pub protocol: String, // "http" | "socks5"
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_proxy_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_proxy_mode(),
+            protocol: default_proxy_protocol(),
+            host: String::new(),
+            port: default_proxy_port(),
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScheduleConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_sched_start")]
+    pub start_time: String, // "HH:MM"
+    #[serde(default = "default_sched_stop")]
+    pub stop_time: String, // "HH:MM"
+    #[serde(default)]
+    pub speed_schedule_enabled: bool,
+    #[serde(default = "default_speed_sched_start")]
+    pub speed_start_time: String, // "HH:MM"
+    #[serde(default = "default_speed_sched_end")]
+    pub speed_end_time: String, // "HH:MM"
+    #[serde(default = "default_sched_speed_mbps")]
+    pub scheduled_speed_limit_mbps: u64,
+}
+
+impl Default for ScheduleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_time: default_sched_start(),
+            stop_time: default_sched_stop(),
+            speed_schedule_enabled: false,
+            speed_start_time: default_speed_sched_start(),
+            speed_end_time: default_speed_sched_end(),
+            scheduled_speed_limit_mbps: default_sched_speed_mbps(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DomainRule {
+    pub domain: String,
+    #[serde(default)]
+    pub save_directory: String,
+    #[serde(default)]
+    pub max_connections: usize, // 0 = auto/default
+    #[serde(default)]
+    pub bypass_proxy: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -156,6 +262,14 @@ pub struct AppSettings {
     pub notify_on_complete: bool,
     #[serde(default = "default_sound_on_complete")]
     pub sound_on_complete: bool,
+    #[serde(default)]
+    pub clipboard_watcher: bool,
+    #[serde(default)]
+    pub proxy: ProxyConfig,
+    #[serde(default)]
+    pub schedule: ScheduleConfig,
+    #[serde(default)]
+    pub domain_rules: Vec<DomainRule>,
     #[serde(default)]
     pub category_folders: HashMap<String, String>,
     #[serde(default)]
@@ -189,6 +303,10 @@ impl Default for AppSettings {
             auto_check_updates: true,
             notify_on_complete: true,
             sound_on_complete: false,
+            clipboard_watcher: false,
+            proxy: ProxyConfig::default(),
+            schedule: ScheduleConfig::default(),
+            domain_rules: Vec::new(),
             category_folders: HashMap::new(),
             hotkeys: HotkeysConfig::default(),
         }

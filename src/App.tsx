@@ -11,6 +11,7 @@ import { CaptureModal, CaptureConfirmOptions } from "./components/CaptureModal";
 import { ChecksumVerifier } from "./components/ChecksumVerifier";
 import { TotalSpeedCard } from "./components/TotalSpeedCard";
 import { UpdateModal } from "./components/UpdateModal";
+import { NetworkAutomationTab } from "./components/NetworkAutomationTab";
 import {
   Cpu as PhCpu,
   FileZip as PhFileZip,
@@ -177,7 +178,7 @@ export default function App() {
   const [newConnections, setNewConnections] = useState(16);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<
-    "engine" | "speed" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
+    "engine" | "speed" | "network" | "browser" | "folder" | "hotkeys" | "themes" | "language" | "info"
   >("engine");
   const draggedIdsRef = useRef<string[]>([]);
   const dragStartYRef = useRef<number>(0);
@@ -185,7 +186,12 @@ export default function App() {
   const [activeDragIds, setActiveDragIds] = useState<string[]>([]);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [addSaveDir, setAddSaveDir] = useState<string>("");
-  const [appVersion, setAppVersion] = useState("1.6.0");
+  const [addAuthOpen, setAddAuthOpen] = useState(false);
+  const [addAuthUser, setAddAuthUser] = useState("");
+  const [addAuthPass, setAddAuthPass] = useState("");
+  const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
+  const dismissedClipboardRef = useRef<string>("");
+  const [appVersion, setAppVersion] = useState("1.7.0");
   const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
   const [refreshUrlValue, setRefreshUrlValue] = useState("");
   const batchFileInputRef = useRef<HTMLInputElement>(null);
@@ -472,7 +478,8 @@ export default function App() {
     duplicateAction?: "rename" | "overwrite",
     startQueued = false,
     saveDirOverride?: string,
-    openWhenDone = false
+    openWhenDone = false,
+    authHeader?: string | null
   ) => {
     if (!isTauri()) return;
     try {
@@ -488,6 +495,7 @@ export default function App() {
         startQueued,
         saveDirOverride: saveDirOverride ?? null,
         openWhenDone,
+        authHeader: authHeader ?? null,
       });
       setSelectedIds([created.id]); setLastClickedId(created.id);
     } catch (err) {
@@ -720,6 +728,40 @@ export default function App() {
     const primaryId = selectedIds[selectedIds.length - 1];
     return downloads.find((d) => d.id === primaryId) ?? filteredDownloads[0] ?? null;
   }, [downloads, selectedIds, filteredDownloads]);
+
+  // Optional Clipboard Watcher (disabled by default — non-intrusive banner only)
+  useEffect(() => {
+    if (!settings.clipboard_watcher) {
+      setClipboardSuggestion(null);
+      return;
+    }
+    const DIRECT_EXT_RE =
+      /\.(zip|rar|7z|tar\.gz|tgz|gz|xz|bz2|exe|msi|msix|iso|dmg|appimage|deb|apk|mp4|mkv|webm|avi|mov|mp3|flac|wav|m4a|pdf|epub|bin)(\?.*)?$/i;
+
+    const checkClipboard = async () => {
+      if (!document.hasFocus()) return;
+      try {
+        const text = (await navigator.clipboard?.readText())?.trim() ?? "";
+        if (!text || text.includes("\n") || !/^https?:\/\//i.test(text)) return;
+        if (!DIRECT_EXT_RE.test(text)) return;
+        if (text === dismissedClipboardRef.current) return;
+        if (downloads.some((d) => d.url === text)) return;
+        setClipboardSuggestion(text);
+      } catch {
+        // Ignore clipboard permission errors
+      }
+    };
+
+    const onFocus = () => {
+      checkClipboard();
+    };
+    window.addEventListener("focus", onFocus);
+    const id = window.setInterval(checkClipboard, 3000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(id);
+    };
+  }, [settings.clipboard_watcher, downloads]);
 
   // Global keyboard shortcuts + hotkey recorder + window focus file check
   useEffect(() => {
@@ -1461,6 +1503,57 @@ export default function App() {
             </div>
           </div>
 
+          {/* CLIPBOARD WATCHER BANNER (Optional, non-intrusive) */}
+          {clipboardSuggestion && (
+            <div
+              style={{
+                backgroundColor: theme.accentSoft,
+                borderColor: theme.accent,
+                color: theme.textPrimary,
+              }}
+              className="mx-3 mt-2.5 px-3 py-2 rounded-lg border flex items-center justify-between gap-3 text-xs shrink-0"
+            >
+              <div className="min-w-0 flex items-center gap-2">
+                <Download size={14} style={{ color: theme.accentText }} className="shrink-0" />
+                <span className="font-medium shrink-0">
+                  {isPt ? "Link copiado:" : "Copied link:"}
+                </span>
+                <span style={{ color: theme.textSecondary }} className="font-mono text-[11px] truncate">
+                  {clipboardSuggestion}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => {
+                    const url = clipboardSuggestion;
+                    dismissedClipboardRef.current = url;
+                    setClipboardSuggestion(null);
+                    const conns = settings.auto_connections ? 0 : settings.default_connections;
+                    startDownloadImmediate({ url, filename: "" }, conns);
+                  }}
+                  style={{ backgroundColor: theme.accent, color: theme.accentFg ?? "#ffffff" }}
+                  className="px-2.5 py-1 rounded text-[11px] font-semibold"
+                >
+                  {isPt ? "Baixar" : "Download"}
+                </button>
+                <button
+                  onClick={() => {
+                    dismissedClipboardRef.current = clipboardSuggestion;
+                    setClipboardSuggestion(null);
+                  }}
+                  style={{
+                    backgroundColor: theme.btnSecondaryBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="px-2 py-1 rounded border text-[11px]"
+                >
+                  {isPt ? "Ignorar" : "Dismiss"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* DOWNLOAD LIST (Virtualized) */}
           <div
             ref={listScrollRef}
@@ -2029,8 +2122,15 @@ export default function App() {
         const submitManual = async (startQueued: boolean) => {
           if (detectedUrls.length === 0) return;
           const conns = settings.auto_connections ? 0 : newConnections;
+          const authHeader =
+            addAuthUser.trim().length > 0
+              ? `Basic ${btoa(`${addAuthUser.trim()}:${addAuthPass}`)}`
+              : null;
           setNewUrl("");
           setAddSaveDir("");
+          setAddAuthUser("");
+          setAddAuthPass("");
+          setAddAuthOpen(false);
           setShowAddModal(false);
           for (const u of detectedUrls) {
             await startDownloadImmediate(
@@ -2038,7 +2138,9 @@ export default function App() {
               conns,
               undefined,
               startQueued,
-              targetDir
+              targetDir,
+              false,
+              authHeader
             );
           }
         };
@@ -2201,6 +2303,52 @@ export default function App() {
                     </div>
                   )}
                 </div>
+
+                {/* Optional HTTP Basic Auth */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setAddAuthOpen((v) => !v)}
+                    style={{ color: theme.textMuted }}
+                    className="text-[11px] font-medium hover:underline"
+                  >
+                    {addAuthOpen
+                      ? isPt
+                        ? "− Ocultar autenticação HTTP"
+                        : "− Hide HTTP authentication"
+                      : isPt
+                        ? "+ Autenticação HTTP (opcional)"
+                        : "+ HTTP Basic Auth (optional)"}
+                  </button>
+                  {addAuthOpen && (
+                    <div className="grid grid-cols-2 gap-2 mt-1.5">
+                      <input
+                        type="text"
+                        value={addAuthUser}
+                        onChange={(e) => setAddAuthUser(e.target.value)}
+                        placeholder={isPt ? "Usuário" : "Username"}
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="h-8 px-2.5 rounded-md border text-xs outline-none"
+                      />
+                      <input
+                        type="password"
+                        value={addAuthPass}
+                        onChange={(e) => setAddAuthPass(e.target.value)}
+                        placeholder={isPt ? "Senha" : "Password"}
+                        style={{
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.textPrimary,
+                        }}
+                        className="h-8 px-2.5 rounded-md border text-xs outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Footer */}
@@ -2279,6 +2427,7 @@ export default function App() {
                 {[
                   { id: "engine", label: t.tabEngine, icon: Sliders },
                   { id: "speed", label: isPt ? "Limite de Velocidade" : "Speed Limit", icon: Activity },
+                  { id: "network", label: isPt ? "Rede & Automação" : "Network & Auto", icon: Clock },
                   { id: "browser", label: t.tabBrowser, icon: Puzzle },
                   { id: "folder", label: isPt ? "Pastas" : "Folders", icon: Folder },
                   { id: "hotkeys", label: t.tabHotkeys, icon: Keyboard },
@@ -2528,6 +2677,15 @@ export default function App() {
                       </div>
                     </label>
                   </div>
+                )}
+
+                {settingsTab === "network" && (
+                  <NetworkAutomationTab
+                    settings={settings}
+                    theme={theme}
+                    isPt={isPt}
+                    onUpdate={updateSettings}
+                  />
                 )}
 
                 {settingsTab === "browser" && (

@@ -1,9 +1,9 @@
 use crate::db::Database;
-use crate::models::{categorize_filename, AppSettings, DownloadItem, LogEntry, Segment};
+use crate::models::{categorize_filename, AppSettings, DomainRule, DownloadItem, LogEntry, ProxyConfig, Segment};
 use chrono::Local;
 use futures_util::StreamExt;
 use parking_lot::{Mutex, RwLock};
-use reqwest::header::{HeaderMap, HeaderValue, COOKIE, RANGE, REFERER, USER_AGENT};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, RANGE, REFERER, USER_AGENT};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -125,7 +125,79 @@ pub struct DownloadManager {
     pub speed_limit_bps: Arc<AtomicU64>,
     pub last_emit_ms: AtomicU64,
     pub sequential_queue_active: AtomicBool,
-    pub client: reqwest::Client,
+    pub client: RwLock<reqwest::Client>,
+    pub direct_client: reqwest::Client,
+}
+
+pub fn build_http_client(proxy: &ProxyConfig, bypass_proxy: bool) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
+        .pool_max_idle_per_host(64)
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(15));
+
+    if bypass_proxy || proxy.mode == "none" {
+        builder = builder.no_proxy();
+    } else if proxy.mode == "manual" && !proxy.host.trim().is_empty() && proxy.port > 0 {
+        let scheme = if proxy.protocol == "socks5" {
+            "socks5h"
+        } else {
+            "http"
+        };
+        let url_str = format!("{}://{}:{}", scheme, proxy.host.trim(), proxy.port);
+        if let Ok(mut p) = reqwest::Proxy::all(&url_str) {
+            if !proxy.username.trim().is_empty() {
+                p = p.basic_auth(proxy.username.trim(), &proxy.password);
+            }
+            builder = builder.proxy(p);
+        }
+    }
+    // mode == "system" uses reqwest default system proxy detection
+
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub fn match_domain_rule(domain: &str, rules: &[DomainRule]) -> Option<DomainRule> {
+    let host = domain.trim().to_lowercase();
+    let mut best: Option<&DomainRule> = None;
+    for r in rules {
+        let pat = r.domain.trim().trim_start_matches("*.").to_lowercase();
+        if pat.is_empty() {
+            continue;
+        }
+        let matched = host == pat || host.ends_with(&format!(".{}", pat));
+        if matched {
+            if best.map(|b| pat.len() > b.domain.len()).unwrap_or(true) {
+                best = Some(r);
+            }
+        }
+    }
+    best.cloned()
+}
+
+pub fn parse_hhmm_minutes(s: &str) -> Option<u32> {
+    let mut parts = s.trim().split(':');
+    let h: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    if h < 24 && m < 60 {
+        Some(h * 60 + m)
+    } else {
+        None
+    }
+}
+
+pub fn is_time_in_window(now_min: u32, start: &str, end: &str) -> bool {
+    let (Some(s), Some(e)) = (parse_hhmm_minutes(start), parse_hhmm_minutes(end)) else {
+        return false;
+    };
+    if s == e {
+        return false;
+    }
+    if s < e {
+        now_min >= s && now_min < e
+    } else {
+        // Overnight window (e.g. 23:00 -> 07:00)
+        now_min >= s || now_min < e
+    }
 }
 
 impl DownloadManager {
@@ -135,12 +207,8 @@ impl DownloadManager {
         let initial_domain_limits = db.load_domain_limits();
         let initial_limit_bps = initial_settings.speed_limit_mbps.saturating_mul(1024 * 1024);
 
-        let client = reqwest::Client::builder()
-            .pool_max_idle_per_host(64)
-            .tcp_nodelay(true)
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .expect("Failed to build reqwest client");
+        let client = build_http_client(&initial_settings.proxy, false);
+        let direct_client = build_http_client(&ProxyConfig::default(), true);
 
         Self {
             db,
@@ -151,7 +219,30 @@ impl DownloadManager {
             speed_limit_bps: Arc::new(AtomicU64::new(initial_limit_bps)),
             last_emit_ms: AtomicU64::new(0),
             sequential_queue_active: AtomicBool::new(false),
-            client,
+            client: RwLock::new(client),
+            direct_client,
+        }
+    }
+
+    pub fn rebuild_client(&self, proxy: &ProxyConfig) {
+        *self.client.write() = build_http_client(proxy, false);
+    }
+
+    pub fn default_client(&self) -> reqwest::Client {
+        self.client.read().clone()
+    }
+
+    pub fn client_for_domain(&self, domain: &str) -> reqwest::Client {
+        let bypass = {
+            let s = self.settings.read();
+            match_domain_rule(domain, &s.domain_rules)
+                .map(|r| r.bypass_proxy)
+                .unwrap_or(false)
+        };
+        if bypass {
+            self.direct_client.clone()
+        } else {
+            self.client.read().clone()
         }
     }
 
@@ -453,6 +544,7 @@ impl DownloadManager {
         start_queued: Option<bool>,
         save_dir_override: Option<String>,
         open_when_done: Option<bool>,
+        auth_header: Option<String>,
     ) -> Result<DownloadItem, String> {
         let parsed = Url::parse(&url_str).map_err(|e| format!("Invalid URL: {}", e))?;
         let domain = parsed.host_str().unwrap_or("unknown").to_string();
@@ -460,15 +552,20 @@ impl DownloadManager {
         let mut filename = Self::extract_filename_from_url(&url_str, filename_override.as_deref());
         let category = categorize_filename(&filename);
 
-        let save_dir = {
+        let (save_dir, rule_conns) = {
             let s = self.settings.read();
-            if let Some(dir) = save_dir_override.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            let rule = match_domain_rule(&domain, &s.domain_rules);
+            let dir = if let Some(dir) = save_dir_override.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
                 PathBuf::from(dir)
+            } else if let Some(rule_dir) = rule.as_ref().map(|r| r.save_directory.trim()).filter(|d| !d.is_empty()) {
+                PathBuf::from(rule_dir)
             } else if let Some(cat_dir) = s.category_folders.get(&category).filter(|d| !d.trim().is_empty()) {
                 PathBuf::from(cat_dir)
             } else {
                 PathBuf::from(&s.save_directory)
-            }
+            };
+            let rc = rule.map(|r| r.max_connections).unwrap_or(0);
+            (dir, rc)
         };
         std::fs::create_dir_all(&save_dir).map_err(|e| e.to_string())?;
 
@@ -492,8 +589,10 @@ impl DownloadManager {
 
         let save_path = save_dir.join(&filename).to_string_lossy().to_string();
         let initial_size = known_size.unwrap_or(0);
-        // connections == 0 signals Smart Auto mode
-        let desired_conns = if connections == 0 {
+        // Domain rule max_connections overrides default if > 0; connections == 0 signals Smart Auto mode
+        let desired_conns = if rule_conns > 0 {
+            rule_conns.clamp(1, 32)
+        } else if connections == 0 {
             0
         } else {
             connections.clamp(1, 32)
@@ -519,6 +618,7 @@ impl DownloadManager {
             referrer,
             user_agent,
             cookies,
+            auth_header,
             segments: vec![],
             speed_history: vec![],
             logs: vec![],
@@ -880,21 +980,23 @@ impl DownloadManager {
     ) {
         // Phase 1: Fast single-request probe in background (if needed)
         if needs_probe {
-            let (url, headers, desired_conns, current_name) = {
+            let (url, domain_for_probe, headers, desired_conns, current_name) = {
                 let list = self.downloads.read();
                 let Some(item) = list.iter().find(|d| d.id == id) else {
                     return;
                 };
                 (
                     item.url.clone(),
-                    build_headers(&item.referrer, &item.user_agent, &item.cookies),
+                    item.domain.clone(),
+                    build_headers(&item.referrer, &item.user_agent, &item.cookies, &item.auth_header),
                     item.max_connections,
                     item.name.clone(),
                 )
             };
 
+            let probe_client = self.client_for_domain(&domain_for_probe);
             let (total_size, supports_range, etag, probed_name) =
-                probe_url_fast(&self.client, &url, headers).await;
+                probe_url_fast(&probe_client, &url, headers).await;
 
             if token.is_cancelled() {
                 return;
@@ -1000,7 +1102,7 @@ impl DownloadManager {
                 item.save_path.clone(),
                 item.total_size,
                 item.supports_range,
-                build_headers(&item.referrer, &item.user_agent, &item.cookies),
+                build_headers(&item.referrer, &item.user_agent, &item.cookies, &item.auth_header),
                 auto_mode,
                 start_c,
                 ceiling,
@@ -1578,7 +1680,7 @@ impl DownloadManager {
             return Ok(());
         }
 
-        let mut req = self.client.get(url).headers(base_headers.clone());
+        let mut req = self.client_for_domain(&Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()).get(url).headers(base_headers.clone());
         if supports_range && initial_end > 0 {
             let range_val = format!("bytes={}-{}", start_offset, initial_end);
             req = req.header(RANGE, range_val);
@@ -1806,11 +1908,12 @@ fn build_headers(
     referrer: &Option<String>,
     user_agent: &Option<String>,
     cookies: &Option<String>,
+    auth_header: &Option<String>,
 ) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let ua = user_agent
         .as_deref()
-        .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VoltDM/1.3");
+        .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VoltDM/1.7");
     if let Ok(v) = HeaderValue::from_str(ua) {
         headers.insert(USER_AGENT, v);
     }
@@ -1822,6 +1925,11 @@ fn build_headers(
     if let Some(c) = cookies.as_deref().filter(|s| !s.is_empty()) {
         if let Ok(v) = HeaderValue::from_str(c) {
             headers.insert(COOKIE, v);
+        }
+    }
+    if let Some(a) = auth_header.as_deref().filter(|s| !s.is_empty()) {
+        if let Ok(v) = HeaderValue::from_str(a) {
+            headers.insert(AUTHORIZATION, v);
         }
     }
     headers
@@ -2003,5 +2111,43 @@ mod tests {
             extract_content_disposition(&h),
             Some("installer_v2.exe".to_string())
         );
+    }
+
+    #[test]
+    fn test_scheduler_time_windows() {
+        // Daytime window 08:00 -> 23:00
+        assert!(is_time_in_window(8 * 60, "08:00", "23:00"));
+        assert!(is_time_in_window(15 * 60 + 30, "08:00", "23:00"));
+        assert!(!is_time_in_window(23 * 60, "08:00", "23:00"));
+        assert!(!is_time_in_window(7 * 60 + 59, "08:00", "23:00"));
+
+        // Overnight window 23:00 -> 07:00
+        assert!(is_time_in_window(23 * 60 + 30, "23:00", "07:00"));
+        assert!(is_time_in_window(2 * 60, "23:00", "07:00"));
+        assert!(!is_time_in_window(7 * 60, "23:00", "07:00"));
+        assert!(!is_time_in_window(14 * 60, "23:00", "07:00"));
+    }
+
+    #[test]
+    fn test_domain_rule_matching_prefers_most_specific() {
+        let rules = vec![
+            DomainRule {
+                domain: "github.com".into(),
+                save_directory: "C:\\Dev".into(),
+                max_connections: 4,
+                bypass_proxy: false,
+            },
+            DomainRule {
+                domain: "objects.githubusercontent.com".into(),
+                save_directory: "C:\\Releases".into(),
+                max_connections: 8,
+                bypass_proxy: true,
+            },
+        ];
+        let m1 = match_domain_rule("codeload.github.com", &rules).unwrap();
+        assert_eq!(m1.max_connections, 4);
+        let m2 = match_domain_rule("objects.githubusercontent.com", &rules).unwrap();
+        assert!(m2.bypass_proxy);
+        assert!(match_domain_rule("example.com", &rules).is_none());
     }
 }

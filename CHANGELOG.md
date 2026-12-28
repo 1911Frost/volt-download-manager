@@ -2,6 +2,20 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.7.0] - 2026-12-27
+
+### Added
+- **Download Scheduler & Time-of-Day Speed Limit (`Settings → Network & Auto`):**
+  - Schedule automatic queue start and pause windows (supports overnight ranges such as `23:00 → 07:00`).
+  - Schedule an automatic bandwidth cap window (e.g., `5 MB/s` during daytime hours) that restores your default speed limit outside the window.
+- **Network Proxy (HTTP / HTTPS / SOCKS5) & HTTP Basic Auth:**
+  - Global proxy configuration (`System`, `Direct / None`, or `Manual` HTTP/SOCKS5 with optional authentication) applied live to the download engine.
+  - Collapsible **HTTP Basic Auth** (username & password) fields in the **Add URL** modal for protected servers.
+- **Per-Domain Rules (`Domain Rules`):**
+  - Define custom save directories, fixed max connections, and proxy bypass (`Direct`) rules per domain/subdomain.
+- **Optional Clipboard Watcher (Disabled by Default):**
+  - When enabled in **Settings → Network & Auto**, detects copied direct file URLs and displays a non-intrusive top banner with 1-click **Download** or **Dismiss**.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Improved
