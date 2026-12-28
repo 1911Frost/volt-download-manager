@@ -10,6 +10,7 @@ import { CapturedMedia, MediaDownloadModal } from "./components/MediaDownloadMod
 import { CaptureModal, CaptureConfirmOptions } from "./components/CaptureModal";
 import { ChecksumVerifier } from "./components/ChecksumVerifier";
 import { TotalSpeedCard } from "./components/TotalSpeedCard";
+import { UpdateModal } from "./components/UpdateModal";
 import {
   Cpu as PhCpu,
   FileZip as PhFileZip,
@@ -74,6 +75,8 @@ import {
   LanguageId,
   LightThemeId,
   ThemeId,
+  UpdateDownloadProgress,
+  UpdateInfo,
 } from "./types";
 import { DARK_THEMES, LIGHT_THEMES, resolveTheme } from "./themes";
 import { getTranslations, isRtlLanguage, LANGUAGES } from "./i18n";
@@ -132,6 +135,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   max_concurrent_downloads: 3,
   enable_video_downloads: true,
   on_queue_complete: "none",
+  auto_check_updates: true,
   hotkeys: DEFAULT_HOTKEYS,
 };
 
@@ -179,7 +183,17 @@ export default function App() {
   const [activeDragIds, setActiveDragIds] = useState<string[]>([]);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [addSaveDir, setAddSaveDir] = useState<string>("");
-  const [appVersion, setAppVersion] = useState("1.4.1");
+  const [appVersion, setAppVersion] = useState("1.5.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [updateCheckState, setUpdateCheckState] = useState<
+    "idle" | "checking" | "up_to_date" | "available" | "error"
+  >("idle");
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const autoCheckedUpdatesRef = useRef(false);
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
   const speedSamplesRef = useRef<{ sum: number; count: number }>({ sum: 0, count: 0 });
@@ -239,6 +253,26 @@ export default function App() {
         requestAnimationFrame(() => {
           invoke("show_main_window_if_ready").catch(() => {});
         });
+
+        // Silent background update check after startup (never delays launch)
+        if ((s.auto_check_updates ?? true) && !autoCheckedUpdatesRef.current) {
+          autoCheckedUpdatesRef.current = true;
+          window.setTimeout(() => {
+            invoke<UpdateInfo>("check_for_updates")
+              .then((info) => {
+                setUpdateInfo(info);
+                if (info.has_update) {
+                  setUpdateCheckState("available");
+                  setShowUpdateModal(true);
+                } else {
+                  setUpdateCheckState("up_to_date");
+                }
+              })
+              .catch(() => {
+                // Silent on startup if offline
+              });
+          }, 3000);
+        }
       })
       .catch((err) => {
         console.error(err);
@@ -307,6 +341,18 @@ export default function App() {
       setSettings({ ...event.payload, theme: resolved.id });
     });
 
+    const unlistenUpdateProgress = listen<UpdateDownloadProgress>(
+      "update-download-progress",
+      (event) => {
+        setUpdateProgress(event.payload);
+      }
+    );
+
+    const unlistenUpdateInstalling = listen<boolean>("update-installing", () => {
+      setUpdateDownloading(false);
+      setUpdateInstalling(true);
+    });
+
     return () => {
       unlistenProgress.then((fn) => fn());
       unlistenDelta.then((fn) => fn());
@@ -314,6 +360,8 @@ export default function App() {
       unlistenMedia.then((fn) => fn());
       unlistenExt.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
+      unlistenUpdateProgress.then((fn) => fn());
+      unlistenUpdateInstalling.then((fn) => fn());
     };
   }, []);
 
@@ -1380,9 +1428,15 @@ export default function App() {
                     borderColor: theme.border,
                     color: theme.textPrimary,
                   }}
-                  className="w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
+                  className="relative w-8 h-8 rounded-md border flex items-center justify-center hover:opacity-90"
                 >
                   <Settings size={15} />
+                  {updateInfo?.has_update && (
+                    <span
+                      style={{ backgroundColor: theme.accent }}
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-black/20"
+                    />
+                  )}
                 </button>
                 <div
                   style={{
@@ -1392,7 +1446,11 @@ export default function App() {
                   }}
                   className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-9 z-50 px-2 py-1 rounded-md border shadow-lg text-[11px] font-medium whitespace-nowrap"
                 >
-                  {t.settings}
+                  {updateInfo?.has_update
+                    ? isPt
+                      ? `${t.settings} (Atualização v${updateInfo.latest_version})`
+                      : `${t.settings} (Update v${updateInfo.latest_version})`
+                    : t.settings}
                 </div>
               </div>
             </div>
@@ -2953,6 +3011,117 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Native Software Updates */}
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="rounded-lg border p-3.5 flex flex-col gap-3"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-semibold">
+                            {isPt ? "Atualizações do VoltDM" : "Software Updates"}
+                          </div>
+                          <div style={{ color: theme.textMuted }} className="text-[11px] mt-0.5">
+                            {updateCheckState === "checking"
+                              ? isPt
+                                ? "Verificando novas versões no GitHub..."
+                                : "Checking GitHub Releases..."
+                              : updateCheckState === "available" && updateInfo
+                                ? isPt
+                                  ? `Nova versão disponível: v${updateInfo.latest_version}`
+                                  : `New version available: v${updateInfo.latest_version}`
+                                : updateCheckState === "up_to_date"
+                                  ? isPt
+                                    ? `Você já está na versão mais recente (v${appVersion}).`
+                                    : `You are up to date (v${appVersion}).`
+                                  : updateCheckState === "error"
+                                    ? updateError ||
+                                      (isPt
+                                        ? "Não foi possível verificar atualizações."
+                                        : "Could not check for updates.")
+                                    : isPt
+                                      ? "Verifica e instala novos releases diretamente do GitHub."
+                                      : "Checks and installs new releases directly from GitHub."}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {updateInfo?.has_update && (
+                            <button
+                              onClick={() => setShowUpdateModal(true)}
+                              style={{
+                                backgroundColor: theme.accent,
+                                color: theme.accentFg ?? "#ffffff",
+                              }}
+                              className="px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              <Download size={13} />
+                              <span>{isPt ? "Atualizar" : "Update"}</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={async () => {
+                              if (!isTauri() || updateCheckState === "checking") return;
+                              setUpdateCheckState("checking");
+                              setUpdateError(null);
+                              try {
+                                const info = await invoke<UpdateInfo>("check_for_updates");
+                                setUpdateInfo(info);
+                                if (info.has_update) {
+                                  setUpdateCheckState("available");
+                                  setShowUpdateModal(true);
+                                } else {
+                                  setUpdateCheckState("up_to_date");
+                                }
+                              } catch (err) {
+                                setUpdateCheckState("error");
+                                setUpdateError(String(err));
+                              }
+                            }}
+                            disabled={updateCheckState === "checking"}
+                            style={{
+                              backgroundColor: theme.btnSecondaryBg,
+                              borderColor: theme.border,
+                              color: theme.textPrimary,
+                            }}
+                            className="px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              size={12}
+                              className={updateCheckState === "checking" ? "animate-spin" : ""}
+                            />
+                            <span>
+                              {updateCheckState === "checking"
+                                ? isPt
+                                  ? "Verificando..."
+                                  : "Checking..."
+                                : isPt
+                                  ? "Verificar agora"
+                                  : "Check for Updates"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <label
+                        style={{ borderColor: theme.border }}
+                        className="pt-2.5 border-t flex items-center justify-between gap-3 cursor-pointer select-none"
+                      >
+                        <span className="text-xs">
+                          {isPt
+                            ? "Verificar atualizações automaticamente ao iniciar"
+                            : "Automatically check for updates on startup"}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={settings.auto_check_updates ?? true}
+                          onChange={(e) =>
+                            updateSettings({ auto_check_updates: e.target.checked })
+                          }
+                        />
+                      </label>
+                    </div>
+
                     <div className="pt-1 text-center">
                       <button
                         onClick={() =>
@@ -3384,6 +3553,44 @@ export default function App() {
               preset,
               title: title ?? null,
             }).catch(console.error);
+          }}
+        />
+      )}
+
+      {showUpdateModal && updateInfo && (
+        <UpdateModal
+          info={updateInfo}
+          theme={theme}
+          isPt={isPt}
+          downloading={updateDownloading}
+          installing={updateInstalling}
+          progress={updateProgress}
+          error={updateError}
+          onOpenReleasePage={() => {
+            if (isTauri()) {
+              invoke("open_external_url", { url: updateInfo.release_url }).catch(console.error);
+            }
+          }}
+          onClose={() => {
+            if (!updateDownloading && !updateInstalling) {
+              setShowUpdateModal(false);
+            }
+          }}
+          onConfirmInstall={async () => {
+            if (!isTauri() || !updateInfo.download_url || !updateInfo.asset_name) return;
+            setUpdateError(null);
+            setUpdateDownloading(true);
+            setUpdateProgress({ downloaded: 0, total: updateInfo.asset_size, percent: 0, speed: 0 });
+            try {
+              await invoke("download_and_install_update", {
+                downloadUrl: updateInfo.download_url,
+                assetName: updateInfo.asset_name,
+              });
+            } catch (err) {
+              setUpdateDownloading(false);
+              setUpdateInstalling(false);
+              setUpdateError(String(err));
+            }
           }}
         />
       )}

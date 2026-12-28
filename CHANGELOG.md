@@ -2,6 +2,16 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.5.0] - 2026-12-27
+
+### Added
+- **Native In-App Auto-Updater (`updater.rs`, `UpdateModal.tsx`):**
+  - Checks GitHub Releases (`1911Frost/volt-download-manager`) automatically on startup (configurable toggle in **Settings → Info**) or manually on demand via **Check for Updates**.
+  - Displays a clean notification modal with version comparison (`vCurrent → vLatest`), release notes, installer size, and a subtle badge on the Settings icon when an update is available.
+  - Downloads the official installer from GitHub with live progress bar (percentage, bytes, speed), pauses active downloads safely, installs silently in place, and automatically relaunches VoltDM on the new version.
+  - Strictly validates installer download URLs against GitHub's official release hosts before downloading.
+- **Minimalist System Tray Icon (`tray-icon.png`):** Pure-white transparent segmented-arrow glyph in the Windows 11 system tray hidden icons area, matching native Windows 11 tray aesthetics while preserving the obsidian squircle icon for the desktop and taskbar.
+
 ## [1.4.1] - 2026-12-27
 
 ### Added & Improved

@@ -2,6 +2,7 @@ mod db;
 mod engine;
 mod media;
 mod models;
+mod updater;
 
 use db::Database;
 use engine::{DownloadManager, DuplicateInfo};
@@ -438,6 +439,29 @@ fn open_external_url(url: String) {
     }
 }
 
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<updater::UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    updater::check_for_updates(&current).await
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+) -> Result<(), String> {
+    updater::download_and_launch_installer(app.clone(), download_url, asset_name).await?;
+    state.manager.pause_all(&app);
+    let app_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        app_exit.exit(0);
+    });
+    Ok(())
+}
+
 fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
     let bridge_token = Arc::new(load_or_create_bridge_token());
     tauri::async_runtime::spawn(async move {
@@ -741,7 +765,9 @@ pub fn run() {
             open_directory,
             open_this_pc,
             open_file,
-            open_external_url
+            open_external_url,
+            check_for_updates,
+            download_and_install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running VoltDM");

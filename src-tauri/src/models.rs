@@ -116,6 +116,10 @@ fn default_on_queue_complete() -> String {
     "none".into()
 }
 
+fn default_auto_check_updates() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -138,6 +142,8 @@ pub struct AppSettings {
     pub enable_video_downloads: bool,
     #[serde(default = "default_on_queue_complete")]
     pub on_queue_complete: String, // "none" | "close" | "sleep" | "shutdown"
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub category_folders: HashMap<String, String>,
     #[serde(default)]
@@ -168,6 +174,7 @@ impl Default for AppSettings {
             max_concurrent_downloads: 3,
             enable_video_downloads: true,
             on_queue_complete: "none".into(),
+            auto_check_updates: true,
             category_folders: HashMap::new(),
             hotkeys: HotkeysConfig::default(),
         }

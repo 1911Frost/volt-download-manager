@@ -4,7 +4,7 @@
   <p><strong>Fast, lightweight, multi-connection download manager for Windows 11 — built with Rust, Tauri v2, SQLite (WAL), and React.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.4.1-0078D4?style=flat-square" alt="Version 1.4.1" />
+    <img src="https://img.shields.io/badge/version-1.5.0-0078D4?style=flat-square" alt="Version 1.5.0" />
     <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square" alt="Windows 11 x64" />
     <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-f97316?style=flat-square" alt="Rust + Tauri v2 + React" />
     <img src="https://img.shields.io/badge/themes-24%20Light%20%26%20Dark-8b5cf6?style=flat-square" alt="24 Themes" />
@@ -70,20 +70,20 @@
 - **Virtualized Download List (`@tanstack/react-virtual`):** Stays fluid at 60fps even with thousands of downloads in history, powered by throttled Delta IPC (`downloads-progress`).
 - **24 Built-in Themes (12 Light + 12 Dark):** Including `Win11 Light/Dark`, `OLED Black` (`#000000`), `Catppuccin Mocha`, `Tokyo Night`, `Dracula Dusk`, `Arc Dark / Arc Light` (credit: [horst3180](https://github.com/horst3180/arc-theme)), and more — with automatic WCAG contrast (`accentFg`) and a theme-adaptive logo.
 - **51 Languages with RTL Support** & **Customizable Global Hotkeys**.
-- **Zero-Flash Startup & System Tray:** Instant native Win32 disk-space checks (`GetDiskFreeSpaceExW`), zero white flash on launch, minimize-to-tray support, and optional *Start with Windows*.
+- **Zero-Flash Startup, System Tray & Native Auto-Updater:** Instant native Win32 disk-space checks (`GetDiskFreeSpaceExW`), zero white flash on launch, minimalist transparent tray icon, optional *Start with Windows*, and built-in GitHub Releases auto-updater with 1-click download & install in **Settings → Info**.
 
 ---
 
 ## Installation (Windows 11 x64)
 
 1. Download the latest installer from the [Releases](https://github.com/1911Frost/volt-download-manager/releases) page:
-   - **`VoltDM_1.4.1_x64-setup.exe`** (NSIS Installer — recommended)
-   - **`VoltDM_1.4.1_x64_en-US.msi`** (MSI Package)
+   - **`VoltDM_1.5.0_x64-setup.exe`** (NSIS Installer — recommended)
+   - **`VoltDM_1.5.0_x64_en-US.msi`** (MSI Package)
 2. Run the installer and launch **VoltDM** from the Start Menu.
 3. *(Optional — Browser Extension)*:
    - Open `edge://extensions` or `chrome://extensions`
    - Enable **Developer Mode**
-   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.4.1.zip` from Releases).
+   - Click **Load unpacked** and select the `browser-extension` folder (or unzip `voltdm-extension-v1.5.0.zip` from Releases).
    - VoltDM automatically registers the Native Messaging Host (`com.voltdm.native`) on startup.
 
 ---

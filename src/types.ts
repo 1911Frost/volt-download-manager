@@ -104,6 +104,7 @@ export interface AppSettings {
   max_concurrent_downloads?: number;
   enable_video_downloads?: boolean;
   on_queue_complete?: "none" | "close" | "sleep" | "shutdown";
+  auto_check_updates?: boolean;
   category_folders?: Record<string, string>;
   hotkeys?: HotkeysConfig;
 }
@@ -138,4 +139,24 @@ export interface DuplicateInfo {
   existing_name: string;
   existing_path: string;
   suggested_name: string;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  download_url: string | null;
+  asset_name: string | null;
+  asset_size: number;
+  published_at: string | null;
+}
+
+export interface UpdateDownloadProgress {
+  downloaded: number;
+  total: number;
+  percent: number;
+  speed: number;
 }
