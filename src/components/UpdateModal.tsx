@@ -9,6 +9,7 @@ interface UpdateModalProps {
   theme: ThemePalette;
   isPt: boolean;
   downloading: boolean;
+  verifying?: boolean;
   installing: boolean;
   progress: UpdateDownloadProgress | null;
   error: string | null;
@@ -22,6 +23,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   theme,
   isPt,
   downloading,
+  verifying = false,
   installing,
   progress,
   error,
@@ -29,7 +31,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   onOpenReleasePage,
   onClose,
 }) => {
-  const busy = downloading || installing;
+  const busy = downloading || verifying || installing;
   const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : 0;
 
   return (
@@ -130,9 +132,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     ? isPt
                       ? "Instalando atualização e reiniciando o VoltDM..."
                       : "Installing update and restarting VoltDM..."
-                    : isPt
-                      ? "Baixando instalador..."
-                      : "Downloading installer..."}
+                    : verifying
+                      ? isPt
+                        ? "Verificando integridade SHA-256 do instalador..."
+                        : "Verifying installer SHA-256 integrity..."
+                      : isPt
+                        ? "Baixando instalador..."
+                        : "Downloading installer..."}
                 </span>
                 <span className="font-mono text-[11px]" style={{ color: theme.accentText }}>
                   {percent.toFixed(0)}%
@@ -219,13 +225,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     ? isPt
                       ? "Instalando..."
                       : "Installing..."
-                    : downloading
+                    : verifying
                       ? isPt
-                        ? "Baixando..."
-                        : "Downloading..."
-                      : isPt
-                        ? "Baixar e Instalar"
-                        : "Download & Install"}
+                        ? "Verificando SHA-256..."
+                        : "Verifying SHA-256..."
+                      : downloading
+                        ? isPt
+                          ? "Baixando..."
+                          : "Downloading..."
+                        : isPt
+                          ? "Baixar e Instalar"
+                          : "Download & Install"}
                 </span>
               </button>
             ) : (

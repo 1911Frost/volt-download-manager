@@ -301,34 +301,9 @@ async fn compute_file_sha256(path: String) -> Result<String, String> {
     if !std::path::Path::new(&path).exists() {
         return Err("File not found on disk.".into());
     }
-    tokio::task::spawn_blocking(move || {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            let out = std::process::Command::new("certutil")
-                .args(["-hashfile", &path, "SHA256"])
-                .creation_flags(0x08000000)
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                return Err("Failed to compute SHA-256 hash.".into());
-            }
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            for line in stdout.lines() {
-                let cleaned = line.trim().replace(' ', "");
-                if cleaned.len() == 64 && cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Ok(cleaned.to_lowercase());
-                }
-            }
-            Err("Could not parse SHA-256 output.".into())
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Err("SHA-256 verifier is currently supported on Windows.".into())
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || updater::compute_sha256_hex(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "windows")]
@@ -454,8 +429,10 @@ async fn download_and_install_update(
     state: State<'_, AppState>,
     download_url: String,
     asset_name: String,
+    checksum_url: Option<String>,
 ) -> Result<(), String> {
-    updater::download_and_launch_installer(app.clone(), download_url, asset_name).await?;
+    updater::download_and_launch_installer(app.clone(), download_url, asset_name, checksum_url)
+        .await?;
     state.manager.pause_all(&app);
     let app_exit = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -463,6 +440,141 @@ async fn download_and_install_update(
         app_exit.exit(0);
     });
     Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct VoltBackup {
+    schema_version: u32,
+    app_version: String,
+    exported_at: String,
+    settings: Option<AppSettings>,
+    downloads: Option<Vec<DownloadItem>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct ImportBackupSummary {
+    settings_imported: bool,
+    downloads_imported: usize,
+    downloads_skipped: usize,
+}
+
+#[tauri::command]
+fn export_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    include_settings: bool,
+    include_downloads: bool,
+) -> Result<Option<String>, String> {
+    if !include_settings && !include_downloads {
+        return Err("Select at least settings or downloads to export.".into());
+    }
+    let Some(path) = rfd::FileDialog::new()
+        .set_file_name("voltdm-backup.json")
+        .add_filter("VoltDM Backup", &["json"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+
+    let backup = VoltBackup {
+        schema_version: 1,
+        app_version: app.package_info().version.to_string(),
+        exported_at: chrono::Local::now().to_rfc3339(),
+        settings: if include_settings {
+            Some(state.manager.settings.read().clone())
+        } else {
+            None
+        },
+        downloads: if include_downloads {
+            Some(state.manager.downloads.read().clone())
+        } else {
+            None
+        },
+    };
+
+    let json = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("Failed to write backup file: {}", e))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn import_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    import_settings: bool,
+    import_downloads: bool,
+) -> Result<Option<ImportBackupSummary>, String> {
+    if !import_settings && !import_downloads {
+        return Err("Select at least settings or downloads to import.".into());
+    }
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("VoltDM Backup", &["json"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read backup file: {}", e))?;
+    let backup: VoltBackup = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid VoltDM backup file: {}", e))?;
+
+    if backup.schema_version != 1 {
+        return Err(format!(
+            "Unsupported backup schema version: {}",
+            backup.schema_version
+        ));
+    }
+
+    let mut settings_imported = false;
+    if import_settings {
+        if let Some(new_settings) = backup.settings {
+            let prev_autostart = state.manager.settings.read().start_with_windows;
+            state.manager.update_speed_limit(new_settings.speed_limit_mbps);
+            state.manager.rebuild_client(&new_settings.proxy);
+            *state.manager.settings.write() = new_settings.clone();
+            state.manager.db.save_settings(&new_settings);
+            if prev_autostart != new_settings.start_with_windows {
+                apply_windows_autostart(new_settings.start_with_windows);
+            }
+            if let Some(ref item) = *state.tray_autostart_item.lock() {
+                let _ = item.set_checked(new_settings.start_with_windows);
+            }
+            let _ = app.emit("settings-updated", new_settings);
+            settings_imported = true;
+        }
+    }
+
+    let mut downloads_imported = 0usize;
+    let mut downloads_skipped = 0usize;
+    if import_downloads {
+        if let Some(items) = backup.downloads {
+            let mut list = state.manager.downloads.write();
+            for mut item in items {
+                let exists = list.iter().any(|d| d.id == item.id || d.url == item.url);
+                if exists {
+                    downloads_skipped += 1;
+                    continue;
+                }
+                // Never auto-start imported items as active without user intent
+                if item.status == "downloading" {
+                    item.status = "paused".into();
+                    item.speed = 0;
+                }
+                state.manager.db.save_download(&item);
+                list.push(item);
+                downloads_imported += 1;
+            }
+            drop(list);
+            state.manager.emit_state(&app);
+        }
+    }
+
+    Ok(Some(ImportBackupSummary {
+        settings_imported,
+        downloads_imported,
+        downloads_skipped,
+    }))
 }
 
 fn start_native_bridge(app: AppHandle, last_ping: Arc<AtomicU64>) {
@@ -833,7 +945,9 @@ pub fn run() {
             open_file,
             open_external_url,
             check_for_updates,
-            download_and_install_update
+            download_and_install_update,
+            export_backup,
+            import_backup
         ])
         .run(tauri::generate_context!())
         .expect("error while running VoltDM");

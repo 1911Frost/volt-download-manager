@@ -2,6 +2,16 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.8.0] - 2026-12-27
+
+### Added & Security
+- **SHA-256 Auto-Updater Integrity Verification (`updater.rs`, `sha2`):**
+  - Automatically downloads `SHA256SUMS.txt` from the official GitHub Release, computes the installer's SHA-256 hash in pure Rust (`sha2`), and **aborts + deletes the installer** if the hash does not match before execution.
+  - Replaced external `certutil` spawning in `compute_file_sha256` with pure-Rust streaming `sha2::Sha256` hashing.
+  - Release packages now include `SHA256SUMS.txt` for all installers and extension bundles.
+- **Backup & Restore (`.json` — `Settings → Info`):**
+  - Export and import versioned JSON backups (`schema_version: 1`) with granular toggles for **Settings** (themes, folders, hotkeys, proxy, scheduler, domain rules) and **Downloads list** (safely skipping duplicates and keeping imported items paused).
+
 ## [1.7.0] - 2026-12-27
 
 ### Added

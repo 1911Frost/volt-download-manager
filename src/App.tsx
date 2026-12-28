@@ -73,6 +73,7 @@ import {
   DownloadProgressDelta,
   DuplicateInfo,
   HotkeysConfig,
+  ImportBackupSummary,
   LanguageId,
   LightThemeId,
   ThemeId,
@@ -191,7 +192,7 @@ export default function App() {
   const [addAuthPass, setAddAuthPass] = useState("");
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const dismissedClipboardRef = useRef<string>("");
-  const [appVersion, setAppVersion] = useState("1.7.0");
+  const [appVersion, setAppVersion] = useState("1.8.0");
   const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
   const [refreshUrlValue, setRefreshUrlValue] = useState("");
   const batchFileInputRef = useRef<HTMLInputElement>(null);
@@ -202,8 +203,12 @@ export default function App() {
   >("idle");
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateVerifying, setUpdateVerifying] = useState(false);
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [backupIncludeSettings, setBackupIncludeSettings] = useState(true);
+  const [backupIncludeDownloads, setBackupIncludeDownloads] = useState(true);
+  const [backupMessage, setBackupMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const autoCheckedUpdatesRef = useRef(false);
   const [peakSpeed, setPeakSpeed] = useState(0);
   const [avgSpeed, setAvgSpeed] = useState(0);
@@ -359,8 +364,14 @@ export default function App() {
       }
     );
 
+    const unlistenUpdateVerifying = listen<boolean>("update-verifying", () => {
+      setUpdateDownloading(false);
+      setUpdateVerifying(true);
+    });
+
     const unlistenUpdateInstalling = listen<boolean>("update-installing", () => {
       setUpdateDownloading(false);
+      setUpdateVerifying(false);
       setUpdateInstalling(true);
     });
 
@@ -372,6 +383,7 @@ export default function App() {
       unlistenExt.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
       unlistenUpdateProgress.then((fn) => fn());
+      unlistenUpdateVerifying.then((fn) => fn());
       unlistenUpdateInstalling.then((fn) => fn());
     };
   }, []);
@@ -3362,6 +3374,115 @@ export default function App() {
                       </label>
                     </div>
 
+                    {/* Backup & Restore (.json) */}
+                    <div
+                      style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                      className="rounded-lg border p-3.5 flex flex-col gap-3"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold">
+                          {isPt ? "Backup & Restauração (.json)" : "Backup & Restore (.json)"}
+                        </div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px] mt-0.5">
+                          {isPt
+                            ? "Exporte ou importe suas configurações, temas, regras e lista de downloads."
+                            : "Export or import your settings, themes, domain rules, and download list."}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs">
+                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={backupIncludeSettings}
+                            onChange={(e) => setBackupIncludeSettings(e.target.checked)}
+                          />
+                          <span>{isPt ? "Configurações" : "Settings"}</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={backupIncludeDownloads}
+                            onChange={(e) => setBackupIncludeDownloads(e.target.checked)}
+                          />
+                          <span>{isPt ? "Lista de downloads" : "Downloads list"}</span>
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          disabled={!backupIncludeSettings && !backupIncludeDownloads}
+                          onClick={async () => {
+                            if (!isTauri()) return;
+                            setBackupMessage(null);
+                            try {
+                              const saved = await invoke<string | null>("export_backup", {
+                                includeSettings: backupIncludeSettings,
+                                includeDownloads: backupIncludeDownloads,
+                              });
+                              if (saved) {
+                                setBackupMessage({
+                                  ok: true,
+                                  text: isPt ? `Backup salvo em ${saved}` : `Backup saved to ${saved}`,
+                                });
+                              }
+                            } catch (err) {
+                              setBackupMessage({ ok: false, text: String(err) });
+                            }
+                          }}
+                          style={{
+                            backgroundColor: theme.btnSecondaryBg,
+                            borderColor: theme.border,
+                            color: theme.textPrimary,
+                          }}
+                          className="px-3 py-1.5 rounded-md border text-xs font-medium disabled:opacity-50"
+                        >
+                          {isPt ? "Exportar Backup" : "Export Backup"}
+                        </button>
+                        <button
+                          disabled={!backupIncludeSettings && !backupIncludeDownloads}
+                          onClick={async () => {
+                            if (!isTauri()) return;
+                            setBackupMessage(null);
+                            try {
+                              const res = await invoke<ImportBackupSummary | null>("import_backup", {
+                                importSettings: backupIncludeSettings,
+                                importDownloads: backupIncludeDownloads,
+                              });
+                              if (res) {
+                                setBackupMessage({
+                                  ok: true,
+                                  text: isPt
+                                    ? `Importado! Configs: ${res.settings_imported ? "sim" : "não"} • Downloads: +${res.downloads_imported} (${res.downloads_skipped} ignorados)`
+                                    : `Imported! Settings: ${res.settings_imported ? "yes" : "no"} • Downloads: +${res.downloads_imported} (${res.downloads_skipped} skipped)`,
+                                });
+                              }
+                            } catch (err) {
+                              setBackupMessage({ ok: false, text: String(err) });
+                            }
+                          }}
+                          style={{
+                            backgroundColor: theme.btnSecondaryBg,
+                            borderColor: theme.border,
+                            color: theme.textPrimary,
+                          }}
+                          className="px-3 py-1.5 rounded-md border text-xs font-medium disabled:opacity-50"
+                        >
+                          {isPt ? "Importar Backup" : "Import Backup"}
+                        </button>
+                      </div>
+
+                      {backupMessage && (
+                        <div
+                          className={`text-[11px] break-all ${
+                            backupMessage.ok ? "text-emerald-500" : "text-red-500"
+                          }`}
+                        >
+                          {backupMessage.text}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="pt-1 text-center">
                       <button
                         onClick={() =>
@@ -3948,6 +4069,7 @@ export default function App() {
           theme={theme}
           isPt={isPt}
           downloading={updateDownloading}
+          verifying={updateVerifying}
           installing={updateInstalling}
           progress={updateProgress}
           error={updateError}
@@ -3957,7 +4079,7 @@ export default function App() {
             }
           }}
           onClose={() => {
-            if (!updateDownloading && !updateInstalling) {
+            if (!updateDownloading && !updateVerifying && !updateInstalling) {
               setShowUpdateModal(false);
             }
           }}
@@ -3965,14 +4087,17 @@ export default function App() {
             if (!isTauri() || !updateInfo.download_url || !updateInfo.asset_name) return;
             setUpdateError(null);
             setUpdateDownloading(true);
+            setUpdateVerifying(false);
             setUpdateProgress({ downloaded: 0, total: updateInfo.asset_size, percent: 0, speed: 0 });
             try {
               await invoke("download_and_install_update", {
                 downloadUrl: updateInfo.download_url,
                 assetName: updateInfo.asset_name,
+                checksumUrl: updateInfo.checksum_url ?? null,
               });
             } catch (err) {
               setUpdateDownloading(false);
+              setUpdateVerifying(false);
               setUpdateInstalling(false);
               setUpdateError(String(err));
             }

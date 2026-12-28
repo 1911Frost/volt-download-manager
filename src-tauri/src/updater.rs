@@ -1,5 +1,8 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
@@ -18,6 +21,7 @@ pub struct UpdateInfo {
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
     pub asset_size: u64,
+    pub checksum_url: Option<String>,
     pub published_at: Option<String>,
 }
 
@@ -71,6 +75,47 @@ fn is_allowed_download_url(url: &str) -> bool {
         || url.starts_with("https://release-assets.githubusercontent.com/")
 }
 
+pub fn compute_sha256_hex(path: &Path) -> Result<String, String> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("Failed to open file for SHA-256: {}", e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Failed reading file for SHA-256: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    Ok(hex)
+}
+
+pub fn parse_sha256sums(content: &str, target_filename: &str) -> Option<String> {
+    let target_lower = target_filename.trim().to_lowercase();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hash = parts.next()?;
+        let fname = parts.next()?.trim_start_matches('*').to_lowercase();
+        if fname == target_lower && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Some(hash.to_lowercase());
+        }
+    }
+    None
+}
+
 pub async fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -121,6 +166,11 @@ pub async fn check_for_updates(current_version: &str) -> Result<UpdateInfo, Stri
                 .find(|a| a.name.to_lowercase().ends_with(".msi"))
         });
 
+    let checksum_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"));
+
     Ok(UpdateInfo {
         current_version: current_version.to_string(),
         latest_version,
@@ -134,6 +184,7 @@ pub async fn check_for_updates(current_version: &str) -> Result<UpdateInfo, Stri
         download_url: chosen_asset.map(|a| a.browser_download_url.clone()),
         asset_name: chosen_asset.map(|a| a.name.clone()),
         asset_size: chosen_asset.map(|a| a.size).unwrap_or(0),
+        checksum_url: checksum_asset.map(|a| a.browser_download_url.clone()),
         published_at: release.published_at,
     })
 }
@@ -142,6 +193,7 @@ pub async fn download_and_launch_installer(
     app: AppHandle,
     download_url: String,
     asset_name: String,
+    checksum_url: Option<String>,
 ) -> Result<(), String> {
     if !is_allowed_download_url(&download_url) {
         return Err("Blocked update URL from untrusted host.".into());
@@ -252,6 +304,51 @@ pub async fn download_and_launch_installer(
         },
     );
 
+    // Verify SHA-256 checksum against official SHA256SUMS.txt if present on the release
+    if let Some(ref sum_url) = checksum_url {
+        if !is_allowed_download_url(sum_url) {
+            let _ = tokio::fs::remove_file(&dest_path).await;
+            return Err("Blocked checksum URL from untrusted host.".into());
+        }
+        let _ = app.emit("update-verifying", true);
+
+        let sum_resp = client
+            .get(sum_url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {}", e))?;
+
+        if !sum_resp.status().is_success() {
+            let _ = tokio::fs::remove_file(&dest_path).await;
+            return Err(format!(
+                "Failed to fetch SHA256SUMS.txt (HTTP {}). Update aborted.",
+                sum_resp.status().as_u16()
+            ));
+        }
+
+        let sum_text = sum_resp
+            .text()
+            .await
+            .map_err(|e| format!("Failed to read SHA256SUMS.txt: {}", e))?;
+
+        if let Some(expected_hash) = parse_sha256sums(&sum_text, &asset_name) {
+            let path_for_hash = dest_path.clone();
+            let actual_hash = tokio::task::spawn_blocking(move || compute_sha256_hex(&path_for_hash))
+                .await
+                .map_err(|e| e.to_string())??;
+
+            if actual_hash != expected_hash {
+                let _ = tokio::fs::remove_file(&dest_path).await;
+                return Err(format!(
+                    "SHA-256 verification failed! Expected {} but got {}. Installer deleted for your safety.",
+                    &expected_hash[..12],
+                    &actual_hash[..12]
+                ));
+            }
+        }
+    }
+
     let _ = app.emit("update-installing", true);
 
     #[cfg(target_os = "windows")]
@@ -263,7 +360,8 @@ pub async fn download_and_launch_installer(
             .ok()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| {
-                let mut p = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("C:\\"));
+                let mut p =
+                    dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("C:\\"));
                 p.push("VoltDM");
                 p.push("voltdm.exe");
                 p.to_string_lossy().to_string()
@@ -272,10 +370,6 @@ pub async fn download_and_launch_installer(
         let installer_str = dest_path.to_string_lossy().to_string();
         let is_msi = safe_name.to_lowercase().ends_with(".msi");
 
-        // Write a tiny transient helper .cmd so that after VoltDM exits:
-        // 1) waits 1s for voltdm.exe file lock to release
-        // 2) runs installer silently (/S for NSIS, /passive for MSI)
-        // 3) relaunches the freshly installed VoltDM automatically
         let script_path = update_dir.join("apply-update.cmd");
         let install_line = if is_msi {
             format!("msiexec /i \"{}\" /passive", installer_str)
@@ -315,8 +409,25 @@ mod tests {
     #[test]
     fn allowed_urls_enforced() {
         assert!(is_allowed_download_url(
-            "https://github.com/1911Frost/volt-download-manager/releases/download/v1.5.0/VoltDM_1.5.0_x64-setup.exe"
+            "https://github.com/1911Frost/volt-download-manager/releases/download/v1.8.0/VoltDM_1.8.0_x64-setup.exe"
         ));
         assert!(!is_allowed_download_url("https://evil.example.com/setup.exe"));
+    }
+
+    #[test]
+    fn sha256sums_parser_matches_exact_asset() {
+        let sample = "\
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VoltDM_1.8.0_x64-setup.exe
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *VoltDM_1.8.0_x64_en-US.msi
+";
+        assert_eq!(
+            parse_sha256sums(sample, "VoltDM_1.8.0_x64-setup.exe").as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert_eq!(
+            parse_sha256sums(sample, "VoltDM_1.8.0_x64_en-US.msi").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        assert!(parse_sha256sums(sample, "other.exe").is_none());
     }
 }

@@ -183,7 +183,14 @@ export interface UpdateInfo {
   download_url: string | null;
   asset_name: string | null;
   asset_size: number;
+  checksum_url: string | null;
   published_at: string | null;
+}
+
+export interface ImportBackupSummary {
+  settings_imported: boolean;
+  downloads_imported: number;
+  downloads_skipped: number;
 }
 
 export interface UpdateDownloadProgress {
