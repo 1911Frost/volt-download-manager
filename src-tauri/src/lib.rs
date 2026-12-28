@@ -629,6 +629,15 @@ pub fn run() {
             start_minimized,
         })
         .setup(move |app| {
+            // Set solid-black window/taskbar icon (distinct from rim-glow desktop shortcut icon)
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(win_icon) =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/window-icon.png"))
+                {
+                    let _ = win.set_icon(win_icon);
+                }
+            }
+
             // Window stays hidden until React mounts & applies saved theme (zero white flash!),
             // with a safety fallback in case frontend doesn't invoke show_main_window_if_ready.
             if !start_minimized {

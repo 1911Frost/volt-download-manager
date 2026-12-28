@@ -406,6 +406,7 @@ pub fn start_media_download(
                             };
                             drop(list);
                             let _ = app.emit("downloads-progress", vec![delta]);
+                            manager.update_taskbar_progress(&app);
                         }
                     }
                 } else if line.starts_with("[download]") && line.contains('%') {
@@ -426,6 +427,7 @@ pub fn start_media_download(
                             };
                             drop(list);
                             let _ = app.emit("downloads-progress", vec![delta]);
+                            manager.update_taskbar_progress(&app);
                         }
                     }
                 }
@@ -435,6 +437,7 @@ pub fn start_media_download(
         let status = child.wait().await;
         match status {
             Ok(s) if s.success() => {
+                let mut completed_name: Option<String> = None;
                 let mut list = manager.downloads.write();
                 if let Some(it) = list.iter_mut().find(|d| d.id == item_id) {
                     if let Some(dest) = final_dest {
@@ -457,9 +460,13 @@ pub fn start_media_download(
                     it.status = "completed".into();
                     it.speed = 0;
                     it.file_missing = false;
+                    completed_name = Some(it.name.clone());
                     manager.db.save_download(it);
                 }
                 drop(list);
+                if let Some(fname) = completed_name {
+                    manager.notify_download_completed(&fname);
+                }
                 manager.emit_state(&app);
             }
             _ => {

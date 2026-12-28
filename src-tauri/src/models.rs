@@ -120,6 +120,14 @@ fn default_auto_check_updates() -> bool {
     true
 }
 
+fn default_notify_on_complete() -> bool {
+    true
+}
+
+fn default_sound_on_complete() -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -144,6 +152,10 @@ pub struct AppSettings {
     pub on_queue_complete: String, // "none" | "close" | "sleep" | "shutdown"
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_notify_on_complete")]
+    pub notify_on_complete: bool,
+    #[serde(default = "default_sound_on_complete")]
+    pub sound_on_complete: bool,
     #[serde(default)]
     pub category_folders: HashMap<String, String>,
     #[serde(default)]
@@ -175,6 +187,8 @@ impl Default for AppSettings {
             enable_video_downloads: true,
             on_queue_complete: "none".into(),
             auto_check_updates: true,
+            notify_on_complete: true,
+            sound_on_complete: false,
             category_folders: HashMap::new(),
             hotkeys: HotkeysConfig::default(),
         }

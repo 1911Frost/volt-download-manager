@@ -105,6 +105,8 @@ export interface AppSettings {
   enable_video_downloads?: boolean;
   on_queue_complete?: "none" | "close" | "sleep" | "shutdown";
   auto_check_updates?: boolean;
+  notify_on_complete?: boolean;
+  sound_on_complete?: boolean;
   category_folders?: Record<string, string>;
   hotkeys?: HotkeysConfig;
 }

@@ -136,6 +136,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   enable_video_downloads: true,
   on_queue_complete: "none",
   auto_check_updates: true,
+  notify_on_complete: true,
+  sound_on_complete: false,
   hotkeys: DEFAULT_HOTKEYS,
 };
 
@@ -183,7 +185,10 @@ export default function App() {
   const [activeDragIds, setActiveDragIds] = useState<string[]>([]);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [addSaveDir, setAddSaveDir] = useState<string>("");
-  const [appVersion, setAppVersion] = useState("1.5.0");
+  const [appVersion, setAppVersion] = useState("1.6.0");
+  const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
+  const [refreshUrlValue, setRefreshUrlValue] = useState("");
+  const batchFileInputRef = useRef<HTMLInputElement>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [updateCheckState, setUpdateCheckState] = useState<
@@ -2009,12 +2014,16 @@ export default function App() {
         </div>
       </footer>
 
-      {/* ADD URL MODAL (Redesigned) */}
+      {/* ADD URL MODAL (Single & Batch URLs) */}
       {showAddModal && (() => {
-        const detectedUrls = newUrl
-          .split(/\r?\n/)
-          .map((u) => u.trim())
-          .filter((u) => /^https?:\/\//i.test(u));
+        const detectedUrls = Array.from(
+          new Set(
+            newUrl
+              .split(/\r?\n/)
+              .map((u) => u.trim())
+              .filter((u) => !u.startsWith("#") && /^https?:\/\//i.test(u))
+          )
+        );
         const targetDir = addSaveDir || settings.save_directory;
 
         const submitManual = async (startQueued: boolean) => {
@@ -2077,19 +2086,43 @@ export default function App() {
                     <label style={{ color: theme.textMuted }} className="text-[11px] font-medium">
                       {t.urlsInputLabel}
                     </label>
-                    <button
-                      onClick={async () => {
-                        const text = await navigator.clipboard?.readText().catch(() => "");
-                        if (text) setNewUrl((prev) => (prev ? `${prev}\n${text}` : text));
-                      }}
-                      style={{ color: theme.accentText }}
-                      className="text-[11px] font-medium hover:underline"
-                    >
-                      {isPt ? "Colar da área de transferência" : "Paste from clipboard"}
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <input
+                        ref={batchFileInputRef}
+                        type="file"
+                        accept=".txt,text/plain"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const text = await file.text().catch(() => "");
+                          if (text.trim()) {
+                            setNewUrl((prev) => (prev.trim() ? `${prev.trim()}\n${text.trim()}` : text.trim()));
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                      <button
+                        onClick={() => batchFileInputRef.current?.click()}
+                        style={{ color: theme.accentText }}
+                        className="text-[11px] font-medium hover:underline"
+                      >
+                        {isPt ? "Importar .txt" : "Import .txt"}
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const text = await navigator.clipboard?.readText().catch(() => "");
+                          if (text) setNewUrl((prev) => (prev ? `${prev}\n${text}` : text));
+                        }}
+                        style={{ color: theme.accentText }}
+                        className="text-[11px] font-medium hover:underline"
+                      >
+                        {isPt ? "Colar da área de transferência" : "Paste from clipboard"}
+                      </button>
+                    </div>
                   </div>
                   <textarea
-                    rows={3}
+                    rows={Math.min(7, Math.max(3, detectedUrls.length + 1))}
                     value={newUrl}
                     onChange={(e) => setNewUrl(e.target.value)}
                     placeholder={"https://example.com/file1.zip\nhttps://example.com/file2.iso"}
@@ -2442,6 +2475,55 @@ export default function App() {
                         <div className="text-xs font-medium">{t.startWithWindowsTitle}</div>
                         <div style={{ color: theme.textMuted }} className="text-[11px]">
                           {t.startWithWindowsDesc}
+                        </div>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.notify_on_complete ?? true}
+                        onChange={(e) =>
+                          updateSettings({ notify_on_complete: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">
+                          {isPt ? "Notificação do Windows ao concluir" : "Windows notification on completion"}
+                        </div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          {isPt
+                            ? "Exibe uma notificação nativa do Windows 11 quando um download termina."
+                            : "Shows a native Windows 11 toast notification when a download finishes."}
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2.5 pl-6 ${
+                        (settings.notify_on_complete ?? true)
+                          ? "cursor-pointer"
+                          : "opacity-50 pointer-events-none"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.sound_on_complete)}
+                        disabled={!(settings.notify_on_complete ?? true)}
+                        onChange={(e) =>
+                          updateSettings({ sound_on_complete: e.target.checked })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="text-xs font-medium">
+                          {isPt ? "Tocar som na notificação" : "Play notification sound"}
+                        </div>
+                        <div style={{ color: theme.textMuted }} className="text-[11px]">
+                          {isPt
+                            ? "Desativado por padrão (notificações silenciosas)."
+                            : "Disabled by default (silent notifications)."}
                         </div>
                       </div>
                     </label>
@@ -3441,6 +3523,24 @@ export default function App() {
               </button>
             )}
 
+            {selItems.length === 1 &&
+              (selItems[0].status === "paused" || selItems[0].status === "error") && (
+                <button
+                  onClick={() => {
+                    const target = selItems[0];
+                    setContextMenu(null);
+                    setRefreshUrlTarget(target);
+                    setRefreshUrlValue(target.url);
+                  }}
+                  className="px-3 py-1.5 text-left flex items-center gap-2 hover:bg-black/10 dark:hover:bg-white/10"
+                >
+                  <RefreshCw size={13} />
+                  <span>
+                    {isPt ? "Atualizar endereço (link)" : "Refresh Download Address"}
+                  </span>
+                </button>
+              )}
+
             <div style={{ backgroundColor: theme.border }} className="h-[1px] my-1" />
 
             <button
@@ -3555,6 +3655,133 @@ export default function App() {
             }).catch(console.error);
           }}
         />
+      )}
+
+      {refreshUrlTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            style={{
+              backgroundColor: theme.modalBg,
+              borderColor: theme.borderStrong,
+              color: theme.textPrimary,
+            }}
+            className="w-[480px] max-w-full rounded-xl border shadow-2xl overflow-hidden flex flex-col"
+          >
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-b flex items-center justify-between"
+            >
+              <div className="font-semibold text-sm flex items-center gap-2">
+                <RefreshCw size={15} style={{ color: theme.accent }} />
+                <span>
+                  {isPt ? "Atualizar Endereço de Download" : "Refresh Download Address"}
+                </span>
+              </div>
+              <button
+                onClick={() => setRefreshUrlTarget(null)}
+                style={{ color: theme.textMuted }}
+                className="p-1 rounded hover:opacity-80"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-3 text-xs">
+              <div
+                style={{ backgroundColor: theme.cardBg, borderColor: theme.border }}
+                className="p-2.5 rounded-lg border flex flex-col gap-1"
+              >
+                <div className="font-semibold truncate">{refreshUrlTarget.name}</div>
+                <div style={{ color: theme.textMuted }} className="text-[11px] font-mono">
+                  {isPt ? "Progresso preservado:" : "Preserved progress:"}{" "}
+                  {formatBytes(refreshUrlTarget.downloaded)}
+                  {refreshUrlTarget.total_size > 0
+                    ? ` / ${formatBytes(refreshUrlTarget.total_size)}`
+                    : ""}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label style={{ color: theme.textMuted }} className="text-[11px] font-medium">
+                    {isPt ? "Nova URL de download" : "New download URL"}
+                  </label>
+                  <button
+                    onClick={async () => {
+                      const txt = await navigator.clipboard?.readText().catch(() => "");
+                      if (txt?.trim()) setRefreshUrlValue(txt.trim());
+                    }}
+                    style={{ color: theme.accentText }}
+                    className="text-[11px] font-medium hover:underline"
+                  >
+                    {isPt ? "Colar" : "Paste"}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={refreshUrlValue}
+                  onChange={(e) => setRefreshUrlValue(e.target.value)}
+                  placeholder="https://..."
+                  style={{
+                    backgroundColor: theme.inputBg,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  }}
+                  className="w-full h-9 px-3 rounded-md border font-mono text-[11.5px] outline-none"
+                  autoFocus
+                />
+                <p style={{ color: theme.textMuted }} className="text-[11px] mt-1.5">
+                  {isPt
+                    ? "Use quando um link temporário expirar (HTTP 403/410). O download continuará exatamente de onde parou."
+                    : "Use when a temporary link expires (HTTP 403/410). The download will resume from where it stopped."}
+                </p>
+              </div>
+            </div>
+
+            <div
+              style={{ borderColor: theme.border }}
+              className="px-4 py-3 border-t flex items-center justify-end gap-2"
+            >
+              <button
+                onClick={() => setRefreshUrlTarget(null)}
+                style={{
+                  backgroundColor: theme.btnSecondaryBg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+                className="px-3.5 py-1.5 rounded-md border text-xs font-medium"
+              >
+                {t.cancel}
+              </button>
+              <button
+                disabled={!/^https?:\/\//i.test(refreshUrlValue.trim())}
+                onClick={async () => {
+                  const target = refreshUrlTarget;
+                  const nextUrl = refreshUrlValue.trim();
+                  if (!/^https?:\/\//i.test(nextUrl)) return;
+                  setRefreshUrlTarget(null);
+                  if (isTauri()) {
+                    await invoke("resume_with_refresh", {
+                      id: target.id,
+                      url: nextUrl,
+                      referrer: target.referrer ?? null,
+                      userAgent: target.user_agent ?? null,
+                      cookies: target.cookies ?? null,
+                    }).catch(console.error);
+                  }
+                }}
+                style={{
+                  backgroundColor: theme.accent,
+                  color: theme.accentFg ?? "#ffffff",
+                }}
+                className="px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Play size={13} />
+                <span>{isPt ? "Atualizar e Retomar" : "Update & Resume"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showUpdateModal && updateInfo && (

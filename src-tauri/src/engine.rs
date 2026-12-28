@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
@@ -218,10 +219,63 @@ impl DownloadManager {
         }
     }
 
+    pub fn update_taskbar_progress(&self, app: &AppHandle) {
+        let Some(win) = app.get_webview_window("main") else {
+            return;
+        };
+        let (active_count, total_dl, total_sz) = {
+            let list = self.downloads.read();
+            let mut count = 0usize;
+            let mut dl = 0u64;
+            let mut sz = 0u64;
+            for d in list.iter() {
+                if d.status == "downloading" {
+                    count += 1;
+                    dl = dl.saturating_add(d.downloaded);
+                    sz = sz.saturating_add(d.total_size);
+                }
+            }
+            (count, dl, sz)
+        };
+
+        let state = if active_count == 0 {
+            ProgressBarState {
+                status: Some(ProgressBarStatus::None),
+                progress: None,
+            }
+        } else if total_sz > 0 {
+            let pct = ((total_dl as f64 / total_sz as f64) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u64;
+            ProgressBarState {
+                status: Some(ProgressBarStatus::Normal),
+                progress: Some(pct),
+            }
+        } else {
+            ProgressBarState {
+                status: Some(ProgressBarStatus::Indeterminate),
+                progress: None,
+            }
+        };
+        let _ = win.set_progress_bar(state);
+    }
+
+    pub fn notify_download_completed(&self, filename: &str) {
+        let (notify, play_sound) = {
+            let s = self.settings.read();
+            (s.notify_on_complete, s.sound_on_complete)
+        };
+        if !notify {
+            return;
+        }
+        send_windows_toast("VoltDM — Download Completed", filename, play_sound);
+    }
+
     pub fn emit_state(&self, app: &AppHandle) {
         self.last_emit_ms.store(now_ms(), Ordering::Relaxed);
         let snapshot = self.downloads.read().clone();
         let _ = app.emit("downloads-updated", snapshot);
+        self.update_taskbar_progress(app);
     }
 
     /// Global Delta IPC throttle: sends ONLY active downloading items without logs/static metadata (max ~4.5/sec)
@@ -255,6 +309,7 @@ impl DownloadManager {
             if !deltas.is_empty() {
                 let _ = app.emit("downloads-progress", deltas);
             }
+            self.update_taskbar_progress(app);
         }
     }
 
@@ -1337,6 +1392,7 @@ impl DownloadManager {
 
         // Finalize status
         let mut open_path_on_done: Option<String> = None;
+        let mut completed_name: Option<String> = None;
         {
             let mut list = self.downloads.write();
             if let Some(item) = list.iter_mut().find(|d| d.id == id) {
@@ -1364,6 +1420,7 @@ impl DownloadManager {
                     if item.total_size > 0 {
                         item.downloaded = item.total_size;
                     }
+                    completed_name = Some(item.name.clone());
                     if item.open_when_done {
                         open_path_on_done = Some(item.save_path.clone());
                     }
@@ -1378,6 +1435,9 @@ impl DownloadManager {
                 }
                 self.db.save_download(item);
             }
+        }
+        if let Some(fname) = completed_name {
+            self.notify_download_completed(&fname);
         }
         if let Some(path) = open_path_on_done {
             #[cfg(target_os = "windows")]
@@ -1677,6 +1737,52 @@ impl DownloadManager {
         }
         drop(list);
         self.emit_state(app);
+    }
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn send_windows_toast(title: &str, body: &str, play_sound: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let title_esc = xml_escape(title).replace('\'', "''");
+        let body_esc = xml_escape(body).replace('\'', "''");
+        let audio_tag = if play_sound {
+            ""
+        } else {
+            "<audio silent=\"true\"/>"
+        };
+
+        let ps_script = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+             [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
+             $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+             $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{}</toast>'); \
+             $toast = New-Object Windows.UI.Notifications.ToastNotification $xml; \
+             try {{ [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('com.voltdm.app').Show($toast) }} \
+             catch {{ [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($toast) }}",
+            title_esc, body_esc, audio_tag
+        );
+
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body, play_sound);
     }
 }
 

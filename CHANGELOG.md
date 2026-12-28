@@ -2,6 +2,15 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.6.0] - 2026-12-27
+
+### Added & Improved
+- **Refresh Download Address:** Right-click any paused or errored download to update an expired temporary URL (`HTTP 403/410`) and resume seamlessly while preserving 100% of already-downloaded bytes.
+- **Batch URLs & `.txt` Import:** Enhanced **Add URL** modal with `.txt` file import (ignoring comments `#` and deduplicating URLs) and dynamic textarea sizing for batch queuing.
+- **Native Windows Taskbar Progress:** The VoltDM taskbar icon now displays live aggregate progress for active downloads using Win32/Tauri `ProgressBarState`.
+- **Native Windows 11 Toast Notifications:** Shows a native completion toast when a download finishes (`notify_on_complete` enabled by default; `sound_on_complete` **disabled by default** for silent notifications, both configurable in **Settings → Download Engine**).
+- **Solid-Black Taskbar & Window Icon (`window-icon.png`):** Distinct solid-black squircle icon without outer rim glow for the Windows taskbar and window preview, while keeping the rim-glow icon for desktop shortcuts and the transparent minimalist glyph for the system tray.
+
 ## [1.5.0] - 2026-12-27
 
 ### Added
