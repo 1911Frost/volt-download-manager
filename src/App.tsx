@@ -192,7 +192,7 @@ export default function App() {
   const [addAuthPass, setAddAuthPass] = useState("");
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const dismissedClipboardRef = useRef<string>("");
-  const [appVersion, setAppVersion] = useState("1.8.2");
+  const [appVersion, setAppVersion] = useState("1.8.3");
   const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
   const [refreshUrlValue, setRefreshUrlValue] = useState("");
   const batchFileInputRef = useRef<HTMLInputElement>(null);

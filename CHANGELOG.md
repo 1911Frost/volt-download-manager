@@ -2,6 +2,11 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.8.3] - 2026-12-28
+
+### Branding
+- **Unified Solid-Black App Icon (No Outer Glow):** Regenerated `icon.ico` and all Windows/Tauri app icons from the clean solid-black squircle variant (`window-icon.png`), unifying the desktop shortcut, Start Menu, taskbar, window preview, and browser extension icons (while keeping the minimalist transparent white glyph in the system tray).
+
 ## [1.8.2] - 2026-12-28
 
 ### Fixed & Improved
