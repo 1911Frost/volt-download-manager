@@ -2,6 +2,12 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.8.1] - 2026-12-27
+
+### Polish & Branding
+- **Author Credit (`Settings → Info`):** Added clickable `Project by 1911Frost` link (`https://github.com/1911Frost`) alongside `Arc theme by horst3180`.
+- **Browser Extension Solid-Black Icons:** Updated all extension icons (`icon16.png`, `icon48.png`, `icon128.png`, popup logo, and the floating video downloader pill icon) to the solid-black squircle variant without outer glow, matching the Windows taskbar/window icon.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added & Security

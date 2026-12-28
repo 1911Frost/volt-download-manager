@@ -71,7 +71,7 @@
         .pill:hover { border-color: #38bdf8; background: rgba(20, 24, 33, 0.98); }
         .logo {
           width: 20px; height: 20px; border-radius: 5px;
-          background: #0078d4; color: #fff;
+          background: #000000; color: #ffffff;
           display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
         }
         .label { font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
@@ -124,7 +124,7 @@
       <div class="wrap">
         <div class="pill" id="pillBtn" title="Download video or audio with VoltDM">
           <span class="logo">
-            <svg viewBox="36 36 440 440" width="14" height="14">
+            <svg viewBox="80 80 352 352" width="15" height="15">
               <rect x="181" y="114" width="26" height="42" rx="7" fill="currentColor"/>
               <rect x="243" y="114" width="26" height="82" rx="7" fill="currentColor"/>
               <rect x="305" y="114" width="26" height="102" rx="7" fill="currentColor"/>

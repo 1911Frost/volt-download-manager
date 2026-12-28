@@ -192,7 +192,7 @@ export default function App() {
   const [addAuthPass, setAddAuthPass] = useState("");
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const dismissedClipboardRef = useRef<string>("");
-  const [appVersion, setAppVersion] = useState("1.8.0");
+  const [appVersion, setAppVersion] = useState("1.8.1");
   const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
   const [refreshUrlValue, setRefreshUrlValue] = useState("");
   const batchFileInputRef = useRef<HTMLInputElement>(null);
@@ -3483,7 +3483,22 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="pt-1 text-center">
+                    <div
+                      style={{ color: theme.textMuted }}
+                      className="pt-1 flex items-center justify-center gap-2 text-[11px]"
+                    >
+                      <button
+                        onClick={() =>
+                          isTauri() &&
+                          invoke("open_external_url", {
+                            url: "https://github.com/1911Frost",
+                          }).catch(console.error)
+                        }
+                        className="opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                      >
+                        Project by 1911Frost
+                      </button>
+                      <span className="opacity-40">•</span>
                       <button
                         onClick={() =>
                           isTauri() &&
@@ -3491,8 +3506,7 @@ export default function App() {
                             url: "https://github.com/horst3180/arc-theme",
                           }).catch(console.error)
                         }
-                        style={{ color: theme.textMuted }}
-                        className="text-[11px] opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                        className="opacity-75 hover:opacity-100 hover:underline cursor-pointer"
                       >
                         Arc theme by horst3180
                       </button>
