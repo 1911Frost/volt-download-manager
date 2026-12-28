@@ -377,7 +377,7 @@ pub async fn download_and_launch_installer(
             format!("\"{}\" /S", installer_str)
         };
         let script = format!(
-            "@echo off\r\ntimeout /t 1 /nobreak >nul\r\n{}\r\nstart \"\" \"{}\"\r\n",
+            "@echo off\r\ntimeout /t 1 /nobreak >nul\r\n{}\r\nie4uinit.exe -show >nul 2>&1\r\nstart \"\" \"{}\"\r\n",
             install_line, current_exe
         );
         std::fs::write(&script_path, script)

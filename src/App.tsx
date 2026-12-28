@@ -192,7 +192,7 @@ export default function App() {
   const [addAuthPass, setAddAuthPass] = useState("");
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const dismissedClipboardRef = useRef<string>("");
-  const [appVersion, setAppVersion] = useState("1.8.1");
+  const [appVersion, setAppVersion] = useState("1.8.2");
   const [refreshUrlTarget, setRefreshUrlTarget] = useState<DownloadItem | null>(null);
   const [refreshUrlValue, setRefreshUrlValue] = useState("");
   const batchFileInputRef = useRef<HTMLInputElement>(null);
@@ -753,14 +753,17 @@ export default function App() {
     const checkClipboard = async () => {
       if (!document.hasFocus()) return;
       try {
-        const text = (await navigator.clipboard?.readText())?.trim() ?? "";
+        const raw = isTauri()
+          ? await invoke<string | null>("read_clipboard_text")
+          : await navigator.clipboard?.readText();
+        const text = (raw ?? "").trim();
         if (!text || text.includes("\n") || !/^https?:\/\//i.test(text)) return;
         if (!DIRECT_EXT_RE.test(text)) return;
         if (text === dismissedClipboardRef.current) return;
         if (downloads.some((d) => d.url === text)) return;
         setClipboardSuggestion(text);
       } catch {
-        // Ignore clipboard permission errors
+        // Ignore clipboard errors
       }
     };
 
@@ -2225,7 +2228,9 @@ export default function App() {
                       </button>
                       <button
                         onClick={async () => {
-                          const text = await navigator.clipboard?.readText().catch(() => "");
+                          const text = isTauri()
+                            ? (await invoke<string | null>("read_clipboard_text").catch(() => null)) ?? ""
+                            : (await navigator.clipboard?.readText().catch(() => "")) ?? "";
                           if (text) setNewUrl((prev) => (prev ? `${prev}\n${text}` : text));
                         }}
                         style={{ color: theme.accentText }}
@@ -4001,8 +4006,10 @@ export default function App() {
                   </label>
                   <button
                     onClick={async () => {
-                      const txt = await navigator.clipboard?.readText().catch(() => "");
-                      if (txt?.trim()) setRefreshUrlValue(txt.trim());
+                      const txt = isTauri()
+                        ? (await invoke<string | null>("read_clipboard_text").catch(() => null)) ?? ""
+                        : (await navigator.clipboard?.readText().catch(() => "")) ?? "";
+                      if (txt.trim()) setRefreshUrlValue(txt.trim());
                     }}
                     style={{ color: theme.accentText }}
                     className="text-[11px] font-medium hover:underline"

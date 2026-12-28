@@ -147,6 +147,11 @@ fn show_main_window_if_ready(app: AppHandle, state: State<'_, AppState>) {
     }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
+        if let Ok(win_icon) =
+            tauri::image::Image::from_bytes(include_bytes!("../icons/window-icon.png"))
+        {
+            let _ = win.set_icon(win_icon);
+        }
         let _ = win.set_focus();
     }
 }
@@ -314,6 +319,49 @@ extern "system" {
         lp_total_number_of_bytes: *mut u64,
         lp_total_number_of_free_bytes: *mut u64,
     ) -> i32;
+    fn OpenClipboard(hwnd_new_owner: *mut core::ffi::c_void) -> i32;
+    fn CloseClipboard() -> i32;
+    fn GetClipboardData(u_format: u32) -> *mut core::ffi::c_void;
+    fn GlobalLock(h_mem: *mut core::ffi::c_void) -> *const u16;
+    fn GlobalUnlock(h_mem: *mut core::ffi::c_void) -> i32;
+}
+
+#[tauri::command]
+fn read_clipboard_text() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        const CF_UNICODETEXT: u32 = 13;
+        unsafe {
+            if OpenClipboard(core::ptr::null_mut()) == 0 {
+                return None;
+            }
+            let result = (|| {
+                let handle = GetClipboardData(CF_UNICODETEXT);
+                if handle.is_null() {
+                    return None;
+                }
+                let ptr = GlobalLock(handle);
+                if ptr.is_null() {
+                    return None;
+                }
+                let mut len = 0usize;
+                // Cap at 64K chars for safety
+                while len < 65536 && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = core::slice::from_raw_parts(ptr, len);
+                let text = String::from_utf16_lossy(slice);
+                GlobalUnlock(handle);
+                Some(text)
+            })();
+            CloseClipboard();
+            result
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
 }
 
 #[tauri::command]
@@ -944,6 +992,7 @@ pub fn run() {
             open_this_pc,
             open_file,
             open_external_url,
+            read_clipboard_text,
             check_for_updates,
             download_and_install_update,
             export_backup,

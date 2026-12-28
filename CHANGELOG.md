@@ -2,6 +2,12 @@
 
 All notable changes to **VoltDM** are documented in this file.
 
+## [1.8.2] - 2026-12-28
+
+### Fixed & Improved
+- **Native Win32 Clipboard Reader (`read_clipboard_text`):** Replaced WebView2 `navigator.clipboard.readText()` with a native Win32 clipboard API command so enabling **Clipboard Watcher** or clicking **Paste** works immediately with **zero browser permission popups**.
+- **Taskbar & Desktop Icon Reliability:** Re-applies the solid-black `window-icon.png` right after the main window becomes visible (`show_main_window_if_ready`) for reliable taskbar & hover-preview rendering, and automatically runs `ie4uinit.exe -show` after auto-updates so Windows refreshes desktop shortcut icons out of the Explorer icon cache.
+
 ## [1.8.1] - 2026-12-27
 
 ### Polish & Branding
