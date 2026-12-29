@@ -2,7 +2,8 @@
 name = "voltdm"
 version = "1.8.3"
 description = "Modern lightweight multi-connection download manager for Windows 11"
-authors = ["VoltDM"]
+authors = ["Davi Santos (1911Frost)"]
+license = "MIT"
 edition = "2021"
 default-run = "voltdm"
 

@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-f97316?style=flat-square" alt="Rust + Tauri v2 + React" />
     <img src="https://img.shields.io/badge/themes-24%20Light%20%26%20Dark-8b5cf6?style=flat-square" alt="24 Themes" />
     <img src="https://img.shields.io/badge/languages-51%20with%20RTL-10b981?style=flat-square" alt="51 Languages" />
+    <img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT License" />
   </p>
 </div>
 
@@ -141,3 +142,9 @@ cargo test --manifest-path src-tauri\Cargo.toml
 ## Changelog
 
 See [CHANGELOG.md](./CHANGELOG.md) for the full version history.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](./LICENSE) file for details.
